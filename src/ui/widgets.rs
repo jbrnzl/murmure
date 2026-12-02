@@ -1,0 +1,65 @@
+use gpui_kit::assets::IconName;
+use gpui_kit::component::Icon;
+use gpui_kit::{
+    Div, MouseButton, Pixels, Stateful, div, hsla, linear_color_stop, linear_gradient, prelude::*,
+    px, white,
+};
+
+use crate::theme::Palette;
+
+pub fn icon_button(id: &'static str, icon: IconName, palette: &Palette) -> Stateful<Div> {
+    let Palette {
+        hover,
+        selected,
+        text,
+        text_muted,
+        ..
+    } = *palette;
+    div()
+        .id(id)
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .size(px(28.))
+        .rounded(px(8.))
+        .text_color(text_muted)
+        .hover(|style| style.bg(hover).text_color(text))
+        .active(|style| style.bg(selected))
+        // Keeps a press on the button from starting a window drag.
+        .on_mouse_down(MouseButton::Left, |_, window, cx| {
+            window.prevent_default();
+            cx.stop_propagation();
+        })
+        .child(Icon::new(icon).size_4())
+}
+
+pub fn avatar(name: &str, size: Pixels, round: bool) -> Div {
+    let hue = name.bytes().fold(0u32, |acc, byte| {
+        acc.wrapping_mul(31).wrapping_add(byte as u32)
+    }) % 360;
+    let from = hsla(hue as f32 / 360., 0.62, 0.64, 1.);
+    let to = hsla(((hue + 40) % 360) as f32 / 360., 0.58, 0.48, 1.);
+    let initial = name
+        .chars()
+        .find(|c| c.is_alphanumeric())
+        .map(|c| c.to_uppercase().to_string())
+        .unwrap_or_default();
+
+    div()
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .size(size)
+        .rounded(if round { size } else { size * 0.3 })
+        .bg(linear_gradient(
+            160.,
+            linear_color_stop(from, 0.),
+            linear_color_stop(to, 1.),
+        ))
+        .text_color(white())
+        .text_size(size * 0.46)
+        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+        .child(initial)
+}

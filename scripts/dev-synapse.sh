@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# Local Synapse for development on http://localhost:8008.
+# Test accounts: @alice:localhost and @bob:localhost, password below. Never reuse it anywhere.
+set -euo pipefail
+
+NAME=murmure-synapse
+IMAGE=matrixdotorg/synapse:latest
+DATA="$(cd "$(dirname "$0")/.." && pwd)/.dev/synapse"
+URL=http://localhost:8008
+PASSWORD=murmure-dev-only
+
+up() {
+  mkdir -p "$DATA"
+  if [ ! -f "$DATA/homeserver.yaml" ]; then
+    docker run --rm -v "$DATA:/data" \
+      -e SYNAPSE_SERVER_NAME=localhost -e SYNAPSE_REPORT_STATS=no \
+      "$IMAGE" generate
+    cat >> "$DATA/homeserver.yaml" <<'EOF'
+
+rc_login:
+  address: { per_second: 100, burst_count: 100 }
+  account: { per_second: 100, burst_count: 100 }
+rc_message: { per_second: 100, burst_count: 100 }
+EOF
+  fi
+
+  docker rm -f "$NAME" >/dev/null 2>&1 || true
+  docker run -d --name "$NAME" -v "$DATA:/data" -p 127.0.0.1:8008:8008 "$IMAGE" >/dev/null
+
+  for _ in $(seq 1 60); do
+    curl -fs "$URL/health" >/dev/null 2>&1 && break
+    sleep 1
+  done
+  curl -fs "$URL/health" >/dev/null || { echo "Synapse did not start" >&2; exit 1; }
+
+  for user in alice bob; do
+    docker exec "$NAME" register_new_matrix_user -c /data/homeserver.yaml \
+      -u "$user" -p "$PASSWORD" --no-admin "$URL" >/dev/null 2>&1 || true
+  done
+
+  if [ ! -f "$DATA/.seeded" ]; then
+    seed && touch "$DATA/.seeded"
+  fi
+  echo "Synapse ready on $URL (alice / bob)"
+}
+
+seed() {
+  URL="$URL" PASSWORD="$PASSWORD" python3 - <<'EOF'
+import json, os, urllib.request, uuid
+
+URL, PASSWORD = os.environ["URL"], os.environ["PASSWORD"]
+
+def call(method, path, body=None, token=None):
+    request = urllib.request.Request(URL + path, method=method,
+        data=json.dumps(body).encode() if body is not None else None)
+    request.add_header("Content-Type", "application/json")
+    if token:
+        request.add_header("Authorization", f"Bearer {token}")
+    with urllib.request.urlopen(request) as response:
+        return json.load(response)
+
+def login(user):
+    return call("POST", "/_matrix/client/v3/login", {
+        "type": "m.login.password",
+        "identifier": {"type": "m.id.user", "user": user},
+        "password": PASSWORD,
+        "initial_device_display_name": "seed",
+    })["access_token"]
+
+def send(token, room, text):
+    call("PUT", f"/_matrix/client/v3/rooms/{room}/send/m.room.message/{uuid.uuid4()}",
+         {"msgtype": "m.text", "body": text}, token)
+
+alice, bob = login("alice"), login("bob")
+
+def room(name, topic, direct=False):
+    body = {"invite": ["@bob:localhost"], "preset": "trusted_private_chat" if direct else "private_chat"}
+    if direct:
+        body["is_direct"] = True
+    else:
+        body.update(name=name, topic=topic)
+    room_id = call("POST", "/_matrix/client/v3/createRoom", body, alice)["room_id"]
+    call("POST", f"/_matrix/client/v3/rooms/{room_id}/join", {}, bob)
+    return room_id
+
+dev = room("murmure-dev", "Building a calm Matrix client in Rust")
+for sender, text in [
+    (bob, "First pass of the sidebar is in."),
+    (bob, "The conversation sits on its own card now."),
+    (alice, "Looks great. Does the blur hold up on Windows?"),
+    (bob, "It falls back to Mica there."),
+    (alice, "Perfect. Next step is the real sync loop."),
+]:
+    send(sender, dev, text)
+
+crit = room("Design crit", "Weekly review, Thursdays")
+send(bob, crit, "Dropping the composer mockups here before the review.")
+
+direct = room(None, None, direct=True)
+call("PUT", "/_matrix/client/v3/user/@alice:localhost/account_data/m.direct",
+     {"@bob:localhost": [direct]}, alice)
+send(bob, direct, "Are you free for a quick call this afternoon?")
+EOF
+}
+
+case "${1:-up}" in
+  up) up ;;
+  down) docker rm -f "$NAME" >/dev/null 2>&1 || true ;;
+  reset) docker rm -f "$NAME" >/dev/null 2>&1 || true; rm -rf "$DATA" ;;
+  *) echo "usage: $0 [up|down|reset]" >&2; exit 2 ;;
+esac
