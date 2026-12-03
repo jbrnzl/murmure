@@ -134,7 +134,9 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.reacting.take().is_some() {
+        if self.verify.is_some() {
+            self.close_verify(window, cx);
+        } else if self.reacting.take().is_some() {
             cx.notify();
         } else if !matches!(self.compose, Compose::Message) {
             self.cancel_compose(window, cx);
