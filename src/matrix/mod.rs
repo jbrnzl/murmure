@@ -3,12 +3,14 @@ mod html;
 mod invites;
 mod media;
 mod notifications;
+mod outgoing;
 mod session;
 mod sync;
 mod verification;
 
 pub use matrix_sdk_ui::timeline::TimelineEventItemId as MessageId;
 pub use media::MediaRequest;
+pub use outgoing::{Mention, Outgoing};
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -17,9 +19,6 @@ use anyhow::{Context as _, Result};
 use gpui_kit::SharedString;
 use matrix_sdk::room::edit::EditedContent;
 use matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType;
-use matrix_sdk::ruma::events::room::message::{
-    RoomMessageEventContent, RoomMessageEventContentWithoutRelation,
-};
 use matrix_sdk::ruma::{RoomId, UserId};
 use matrix_sdk::{Client, Room as SdkRoom, RoomMemberships, SessionChange};
 use matrix_sdk_ui::sync_service::SyncService;
@@ -45,14 +44,14 @@ pub enum Command {
     },
     CancelLogin,
     OpenRoom(SharedString),
-    Send(String),
+    Send(Outgoing),
     Reply {
         to: MessageId,
-        body: String,
+        body: Outgoing,
     },
     Edit {
         id: MessageId,
-        body: String,
+        body: Outgoing,
     },
     ToggleReaction {
         id: MessageId,
@@ -225,7 +224,7 @@ async fn run(
             Command::Send(body) => {
                 if let Some(timeline) = session.as_ref().and_then(|s| s.timeline.clone())
                     && let Err(error) = timeline
-                        .send(RoomMessageEventContent::text_markdown(body).into())
+                        .send(body.into_content().with_relation(None).into())
                         .await
                 {
                     let _ = events.send(Event::Error(format!("Could not send: {error}")));
@@ -233,7 +232,7 @@ async fn run(
             }
             Command::Reply { to, body } => {
                 if let Some(timeline) = session.as_ref().and_then(|s| s.timeline.clone()) {
-                    let content = RoomMessageEventContentWithoutRelation::text_markdown(body);
+                    let content = body.into_content();
                     let sent = match to {
                         MessageId::EventId(event_id) => {
                             timeline.send_reply(content, event_id).await.map(drop)
@@ -250,7 +249,7 @@ async fn run(
             }
             Command::Edit { id, body } => {
                 if let Some(timeline) = session.as_ref().and_then(|s| s.timeline.clone()) {
-                    let content = RoomMessageEventContentWithoutRelation::text_markdown(body);
+                    let content = body.into_content();
                     if let Err(error) = timeline
                         .edit(&id, EditedContent::RoomMessage(content))
                         .await

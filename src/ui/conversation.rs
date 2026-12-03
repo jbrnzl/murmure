@@ -10,6 +10,7 @@ use gpui_kit::{
     ease_out_quint, prelude::*, px,
 };
 
+use super::composer::{EmojiTarget, mention_token};
 use super::media::Media;
 use super::message::{
     Compose, action_bar, deleted, edited_mark, is_actionable, message_menu, message_row, quote,
@@ -197,7 +198,9 @@ impl AppShell {
             _ => (IconName::ArrowUp, "Send"),
         };
 
-        div().px_4().pb_4().pt_1().child(
+        let popover = self.render_composer_popover(palette, cx);
+        let frame = div().relative().px_4().pb_4().pt_1().children(popover);
+        frame.child(
             v_flex()
                 .rounded(px(22.))
                 .bg(palette.card)
@@ -220,10 +223,19 @@ impl AppShell {
                                 .on_click(cx.listener(|this, _, _, cx| this.attach(cx))),
                         )
                         .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(Textarea::new(&self.composer).appearance(false)),
+                            self.suggest_keys(div().flex_1().min_w_0(), cx).child(
+                                Textarea::new(&self.composer)
+                                    .appearance(false)
+                                    .token(mention_token(palette)),
+                            ),
+                        )
+                        .child(
+                            icon_button("emoji", IconName::FaceSlightlySmiling, palette)
+                                .rounded_full()
+                                .tooltip(hint("Emoji"))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.open_emoji(EmojiTarget::Composer, window, cx)
+                                })),
                         )
                         .child(
                             div()
