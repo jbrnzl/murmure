@@ -24,9 +24,10 @@ use matrix_sdk_ui::timeline::{
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::invites::{self, DirectInvites};
+use super::reading::{Readers, Unread};
 use super::{Event, MediaRequest, html};
 use crate::model::{
-    ImagePreview, Message, Quote, Reaction, Room, Row, Section, Space, excerpt, plain_text,
+    ImagePreview, Member, Message, Quote, Reaction, Room, Row, Section, Space, excerpt, plain_text,
 };
 
 const ROOM_LIST_PAGE: usize = 10_000;
@@ -192,19 +193,25 @@ fn room_avatar(room: &SdkRoom, direct: bool) -> Option<SharedString> {
 pub async fn watch_timeline(
     timeline: Arc<Timeline>,
     room_id: SharedString,
+    mut unread: Unread,
     events: UnboundedSender<Event>,
 ) {
     let own_user = timeline.room().own_user_id().to_owned();
     let mut quotes_requested = HashSet::new();
+    let mut readers = Readers::default();
     let (mut items, stream) = timeline.subscribe().await;
     pin_mut!(stream);
     loop {
         let event = Event::Timeline {
             room_id: room_id.clone(),
-            rows: timeline_rows(&items, &own_user),
+            rows: timeline_rows(&items, &own_user, &readers, &mut unread),
         };
         if events.send(event).is_err() {
             break;
+        }
+        // Rows go out first with the names at hand, so a large room does not open late.
+        if readers.resolve(timeline.room(), &items).await {
+            continue;
         }
         fetch_quotes(&timeline, &items, &mut quotes_requested);
         let Some(diffs) = stream.next().await else {
@@ -241,11 +248,17 @@ fn fetch_quotes(
     }
 }
 
-fn timeline_rows(items: &Vector<Arc<TimelineItem>>, own_user: &UserId) -> Vec<Row> {
-    let mut rows = Vec::with_capacity(items.len() + 1);
+fn timeline_rows(
+    items: &Vector<Arc<TimelineItem>>,
+    own_user: &UserId,
+    readers: &Readers,
+    unread: &mut Unread,
+) -> Vec<Row> {
+    let mut rows = Vec::with_capacity(items.len() + 2);
     let mut reached_start = false;
     let mut previous_sender = None;
     let mut previous_day = None;
+    let mut last_message: Option<(usize, &UserId)> = None;
 
     for item in items {
         let event = match item.kind() {
@@ -257,10 +270,22 @@ fn timeline_rows(items: &Vector<Arc<TimelineItem>>, own_user: &UserId) -> Vec<Ro
             TimelineItemKind::Virtual(_) => continue,
             TimelineItemKind::Event(event) => event,
         };
-        let TimelineItemContent::MsgLike(content) = event.content() else {
-            continue;
+        let shown = match event.content() {
+            TimelineItemContent::MsgLike(content) => {
+                event_body(content).map(|body| (content, body))
+            }
+            _ => None,
         };
-        let Some((body, kind)) = event_body(content) else {
+        let Some((content, (body, kind))) = shown else {
+            unread.starts_at(event, false);
+            // A receipt on an event that has no row belongs under the message before it.
+            if let Some((index, author)) = last_message
+                && let Row::Message { message, .. } = &mut rows[index]
+            {
+                message
+                    .readers
+                    .extend(event_readers(event, author, own_user, readers));
+            }
             continue;
         };
         let message = match &content.kind {
@@ -277,8 +302,13 @@ fn timeline_rows(items: &Vector<Arc<TimelineItem>>, own_user: &UserId) -> Vec<Ro
             previous_day = Some(day);
             previous_sender = None;
         }
+        if unread.starts_at(event, true) {
+            rows.push(Row::Unread);
+            previous_sender = None;
+        }
         let leads_group = previous_sender != Some(event.sender());
         previous_sender = Some(event.sender());
+        last_message = Some((rows.len(), event.sender()));
         rows.push(Row::Message {
             key: item.unique_id().0.clone().into(),
             leads_group,
@@ -300,9 +330,12 @@ fn timeline_rows(items: &Vector<Arc<TimelineItem>>, own_user: &UserId) -> Vec<Ro
                 reactions: reactions(event, own_user),
                 sender_avatar: sender_avatar(event),
                 preview: image_preview(event),
+                highlight: event.is_highlighted() && !event.is_own(),
+                readers: event_readers(event, event.sender(), own_user, readers).collect(),
             }),
         });
     }
+    unread.end_pass();
 
     if !reached_start && !rows.is_empty() {
         rows.insert(0, Row::LoadOlder);
@@ -392,6 +425,19 @@ fn reactions(event: &EventTimelineItem, own_user: &UserId) -> Vec<Reaction> {
             own: senders.contains_key(own_user),
         })
         .collect()
+}
+
+fn event_readers(
+    event: &EventTimelineItem,
+    author: &UserId,
+    own_user: &UserId,
+    readers: &Readers,
+) -> impl Iterator<Item = Member> {
+    event
+        .read_receipts()
+        .keys()
+        .filter(move |user| *user != author && *user != own_user)
+        .map(|user| readers.member(user))
 }
 
 fn image_preview(event: &EventTimelineItem) -> Option<ImagePreview> {

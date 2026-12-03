@@ -17,6 +17,7 @@ use super::invitation::Invites;
 use super::layer::LayerAction;
 use super::media::Media;
 use super::message::Compose;
+use super::reading::{Typing, unread_index};
 use super::sidebar::ResizeSidebar;
 use super::toast::Toast;
 use super::verify::VerifyUi;
@@ -81,6 +82,7 @@ pub struct AppShell {
     pub(super) composer: Entity<TextareaState>,
     pub(super) compose: Compose,
     pub(super) reacting: Option<SharedString>,
+    pub(super) typing: Typing,
     pub(super) window: AnyWindowHandle,
     pub(super) scroller: Entity<MessageScrollerState>,
     pub(super) prefs: Prefs,
@@ -155,6 +157,9 @@ impl AppShell {
             ),
             cx.observe(&scroller, |_, _, cx| cx.notify()),
             cx.observe_window_appearance(window, |_, window, cx| theme::sync(window, cx)),
+            cx.subscribe(&composer, |this, _, event, cx| {
+                this.composer_typed(event, cx)
+            }),
             cx.observe_window_activation(window, |this, window, _| this.read_selected(window)),
         ];
         Self::open_from_notifications(window, cx);
@@ -200,6 +205,7 @@ impl AppShell {
             composer,
             compose: Compose::Message,
             reacting: None,
+            typing: Typing::default(),
             window: window.window_handle(),
             scroller,
             prefs: Prefs::load(),
@@ -260,6 +266,11 @@ impl AppShell {
             Event::Members { room_id, members } => {
                 if self.selected.as_ref() == Some(&room_id) {
                     self.members = members;
+                }
+            }
+            Event::Typing { room_id, names } => {
+                if self.selected.as_ref() == Some(&room_id) {
+                    self.show_typing(&names);
                 }
             }
             Event::ChatStarted(room_id) => self.select_room(room_id, cx),
@@ -506,6 +517,7 @@ impl AppShell {
         self.timeline_loaded = false;
         self.loading_older = false;
         self.members.clear();
+        self.close_typing();
         self.drop_compose(cx);
         self.scroller.update(cx, |state, cx| state.reset(0, cx));
     }
@@ -514,11 +526,17 @@ impl AppShell {
         let old = std::mem::replace(&mut self.rows, Rc::new(rows));
         let new = &self.rows;
         self.loading_older = false;
+        let unread = unread_index(&old, new);
 
         if !self.timeline_loaded {
             self.timeline_loaded = true;
             let count = new.len();
-            self.scroller.update(cx, |state, cx| state.reset(count, cx));
+            self.scroller.update(cx, |state, cx| {
+                state.reset(count, cx);
+                if let Some(index) = unread {
+                    state.scroll_to_item(index, cx);
+                }
+            });
             return;
         }
 
@@ -543,6 +561,7 @@ impl AppShell {
 
         self.scroller.update(cx, |state, cx| {
             let top = state.logical_scroll_top();
+            let at_end = state.is_following_tail();
             if removed == 0 && inserted == 0 {
                 state.remeasure(cx);
             } else if removed == 0 && prefix == old.len() {
@@ -562,6 +581,10 @@ impl AppShell {
                     cx,
                 );
             }
+            // The divider can come after the first rows, when the read message loads late.
+            if let Some(index) = unread.filter(|_| at_end) {
+                state.scroll_to_item(index, cx);
+            }
         });
     }
 
@@ -576,6 +599,7 @@ impl AppShell {
                 .update(cx, |state, cx| state.scroll_to_end(cx));
         }
         self.matrix.send(command);
+        self.matrix.send(Command::Typing(false));
         self.composer
             .update(cx, |state, cx| state.set_value("", window, cx));
         cx.notify();

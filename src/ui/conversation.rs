@@ -15,6 +15,7 @@ use super::message::{
     Compose, action_bar, deleted, edited_mark, is_actionable, message_menu, message_row, quote,
     reactions, rich_text,
 };
+use super::reading::{mention, receipts, unread_divider};
 use super::shell::{AppShell, ToggleInfo};
 use super::widgets::{hint, hint_for, icon_button};
 use crate::model::{Member, Message, Room, Row};
@@ -98,6 +99,7 @@ impl AppShell {
                         .flex_1()
                         .min_w_0()
                         .child(timeline)
+                        .children(self.render_typing(&palette))
                         .child(self.render_composer(&palette, cx)),
                 )
                 .when(info_open, |this| {
@@ -472,6 +474,7 @@ fn render_row(
             )
             .child(div().flex_1().h_px().bg(palette.separator))
             .into_any_element(),
+        Row::Unread => unread_divider(palette).into_any_element(),
         Row::Message {
             key,
             message,
@@ -562,6 +565,9 @@ fn render_message(
         .child(body)
         .when(!message.reactions.is_empty(), |this| {
             this.child(reactions(key, message, palette, shell))
+        })
+        .when(!message.readers.is_empty(), |this| {
+            this.child(receipts(&message.readers, media, palette))
         });
 
     message_row(key)
@@ -570,6 +576,7 @@ fn render_message(
         .gap_3()
         .px_5()
         .hover(|style| style.bg(hover))
+        .when(message.highlight, |this| this.child(mention(palette)))
         .map(|this| {
             if leads_group {
                 this.pt_2()

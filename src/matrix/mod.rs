@@ -3,6 +3,7 @@ mod html;
 mod invites;
 mod media;
 mod notifications;
+mod reading;
 mod session;
 mod sync;
 mod verification;
@@ -80,6 +81,7 @@ pub enum Command {
         accept: bool,
     },
     MarkRead(SharedString),
+    Typing(bool),
 }
 
 pub enum Event {
@@ -120,6 +122,10 @@ pub enum Event {
         title: String,
         body: String,
     },
+    Typing {
+        room_id: SharedString,
+        names: Vec<SharedString>,
+    },
 }
 
 #[derive(Clone)]
@@ -158,6 +164,7 @@ struct Session {
     verification: Option<verification::Flow>,
     tasks: Vec<JoinHandle<()>>,
     timeline_task: Option<JoinHandle<()>>,
+    typing: UnboundedSender<(SdkRoom, bool)>,
 }
 
 impl Drop for Session {
@@ -461,6 +468,13 @@ async fn run(
                     });
                 }
             }
+            Command::Typing(typing) => {
+                if let Some(session) = &session
+                    && let Some(timeline) = &session.timeline
+                {
+                    let _ = session.typing.send((timeline.room().clone(), typing));
+                }
+            }
         }
     }
 }
@@ -553,13 +567,17 @@ async fn try_start_session(
     let trust = tokio::spawn(verification::watch_trust(client.clone(), events.clone()));
     verification::watch_requests(&client, commands.clone());
 
+    let (typing, notices) = unbounded_channel();
+    let typing_notices = tokio::spawn(reading::send_typing(notices));
+
     Ok(Session {
         client,
         sync_service,
         timeline: None,
         verification: None,
-        tasks: vec![rooms, profile, session_changes, trust],
+        tasks: vec![rooms, profile, session_changes, trust, typing_notices],
         timeline_task: None,
+        typing,
     })
 }
 
@@ -582,11 +600,12 @@ async fn open_room(
 
     let timeline = Arc::new(room.timeline().await?);
     session.timeline = Some(timeline.clone());
-    session.timeline_task = Some(tokio::spawn(sync::watch_timeline(
-        timeline.clone(),
-        room_id,
-        events.clone(),
-    )));
+    let unread = reading::Unread::capture(&timeline).await;
+    let typing = reading::watch_typing(room, room_id.clone(), events.clone());
+    let rows = sync::watch_timeline(timeline.clone(), room_id, unread, events.clone());
+    session.timeline_task = Some(tokio::spawn(async move {
+        tokio::join!(rows, typing);
+    }));
 
     tokio::spawn(async move {
         let _ = timeline.mark_as_read(ReceiptType::Read).await;
