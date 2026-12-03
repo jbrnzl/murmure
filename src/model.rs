@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use gpui_kit::SharedString;
 
-use crate::matrix::MediaRequest;
+use crate::matrix::{MediaRequest, MessageId};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Section {
@@ -66,15 +66,53 @@ pub struct ImagePreview {
 }
 
 #[derive(Clone)]
+pub struct Quote {
+    pub sender: SharedString,
+    pub excerpt: SharedString,
+}
+
+#[derive(Clone)]
+pub struct Reaction {
+    pub key: SharedString,
+    pub count: usize,
+    pub own: bool,
+}
+
+#[derive(Clone)]
 pub struct Message {
+    pub id: MessageId,
     pub sender: SharedString,
     pub body: SharedString,
+    pub html: Option<SharedString>,
     pub time: SharedString,
     pub notice: bool,
     pub file: bool,
     pub pending: bool,
+    pub own: bool,
+    pub editable: bool,
+    pub can_reply: bool,
+    pub edited: bool,
+    pub redacted: bool,
+    pub reply: Option<Quote>,
+    pub reactions: Vec<Reaction>,
     pub sender_avatar: Option<SharedString>,
     pub preview: Option<ImagePreview>,
+}
+
+impl Message {
+    pub fn excerpt(&self) -> SharedString {
+        excerpt(&self.body)
+    }
+}
+
+pub fn excerpt(body: &str) -> SharedString {
+    const MAX: usize = 140;
+    let line = body.lines().find(|line| !line.trim().is_empty());
+    let line = line.unwrap_or_default().trim();
+    match line.char_indices().nth(MAX) {
+        Some((end, _)) => format!("{}…", &line[..end]).into(),
+        None => line.to_owned().into(),
+    }
 }
 
 #[derive(Clone)]
@@ -86,7 +124,7 @@ pub enum Row {
     },
     Message {
         key: SharedString,
-        message: Message,
+        message: Box<Message>,
         leads_group: bool,
     },
 }
