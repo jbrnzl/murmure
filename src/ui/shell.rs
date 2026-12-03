@@ -12,10 +12,11 @@ use gpui_kit::{
 };
 
 use super::layer::LayerAction;
+use super::widgets::tint;
 
 use crate::flavor;
 use crate::matrix::{Command, Event, Matrix};
-use crate::model::{Account, Member, Room, Row};
+use crate::model::{Account, Member, Room, Row, Space};
 use crate::theme::{self, HEADER_HEIGHT, Palette};
 
 actions!(murmure, [ToggleLayer]);
@@ -34,6 +35,8 @@ pub struct AppShell {
     pub(super) login_error: Option<SharedString>,
     pub(super) account: Option<Account>,
     pub(super) rooms: Vec<Room>,
+    pub(super) spaces: Vec<Space>,
+    pub(super) active_space: Option<SharedString>,
     pub(super) selected: Option<SharedString>,
     pub(super) rows: Rc<Vec<Row>>,
     pub(super) loading_older: bool,
@@ -120,6 +123,8 @@ impl AppShell {
             login_error: None,
             account: None,
             rooms: Vec::new(),
+            spaces: Vec::new(),
+            active_space: None,
             selected: None,
             rows: Rc::new(Vec::new()),
             loading_older: false,
@@ -149,6 +154,8 @@ impl AppShell {
                 self.account = None;
                 self.layer_open = false;
                 self.rooms.clear();
+                self.spaces.clear();
+                self.active_space = None;
                 self.close_timeline(cx);
             }
             Event::SigningIn { browser } => {
@@ -163,7 +170,13 @@ impl AppShell {
                 self.password
                     .update(cx, |state, cx| state.set_value("", window, cx));
             }
-            Event::Rooms(rooms) => self.rooms = rooms,
+            Event::Rooms { rooms, spaces } => {
+                self.rooms = rooms;
+                self.spaces = spaces;
+                if self.space().is_none() {
+                    self.active_space = None;
+                }
+            }
             Event::Timeline { room_id, rows } => {
                 if self.selected.as_ref() == Some(&room_id) {
                     self.apply_rows(rows, cx);
@@ -186,6 +199,21 @@ impl AppShell {
     pub(super) fn room(&self) -> Option<&Room> {
         let selected = self.selected.as_ref()?;
         self.rooms.iter().find(|room| &room.id == selected)
+    }
+
+    pub(super) fn space(&self) -> Option<&Space> {
+        let active = self.active_space.as_ref()?;
+        self.spaces.iter().find(|space| &space.id == active)
+    }
+
+    pub(super) fn in_space(&self, room: &Room) -> bool {
+        self.space()
+            .is_none_or(|space| space.rooms.contains(&room.id))
+    }
+
+    pub(super) fn select_space(&mut self, space: Option<SharedString>, cx: &mut Context<Self>) {
+        self.active_space = space;
+        cx.notify();
     }
 
     pub(super) fn sign_in(&mut self, _: &mut Window, cx: &mut Context<Self>) {
@@ -399,6 +427,7 @@ impl AppShell {
 impl Render for AppShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = Palette::of(cx);
+        let space_tint = self.space().map(|space| tint(&space.name));
         let root = div()
             .relative()
             .flex()
@@ -415,6 +444,9 @@ impl Render for AppShell {
             }
             Phase::SignedOut | Phase::SigningIn { .. } => root.child(self.render_login(window, cx)),
             Phase::Ready => root
+                .when_some(space_tint, |this, tint| {
+                    this.child(div().absolute().inset_0().bg(tint.opacity(0.16)))
+                })
                 .child(self.render_sidebar(window, cx))
                 .child(self.render_conversation(window, cx))
                 .when(self.layer_open, |this| {

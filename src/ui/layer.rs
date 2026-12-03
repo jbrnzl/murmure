@@ -11,6 +11,7 @@ use gpui_kit::{
 use super::shell::{AppShell, ToggleLayer};
 use super::widgets::avatar;
 use crate::matrix::Command;
+use crate::model::Section;
 use crate::theme::{Palette, SIDEBAR_WIDTH};
 
 #[derive(Clone)]
@@ -18,6 +19,7 @@ pub(super) enum LayerAction {
     OpenRoom(SharedString),
     StartChat(String),
     ToggleInfo,
+    SetFavourite(bool),
     SignOut,
 }
 
@@ -151,6 +153,9 @@ impl AppShell {
             LayerAction::OpenRoom(room_id) => self.select_room(room_id, cx),
             LayerAction::StartChat(user_id) => self.matrix.send(Command::StartChat(user_id)),
             LayerAction::ToggleInfo => self.toggle_info(cx),
+            LayerAction::SetFavourite(favourite) => {
+                self.matrix.send(Command::SetFavourite(favourite))
+            }
             LayerAction::SignOut => {
                 self.layer_open = false;
                 self.confirm_sign_out(window, cx);
@@ -203,9 +208,25 @@ impl AppShell {
             } else {
                 "Show room info"
             };
+            let favourite = self.room().map(|room| room.section == Section::Favourites);
             let commands: Vec<_> = [
                 self.selected.is_some().then(|| {
                     LayerRow::command(info, IconName::PanelRight, LayerAction::ToggleInfo)
+                }),
+                favourite.map(|favourite| {
+                    if favourite {
+                        LayerRow::command(
+                            "Remove from favourites",
+                            IconName::StarOff,
+                            LayerAction::SetFavourite(false),
+                        )
+                    } else {
+                        LayerRow::command(
+                            "Add to favourites",
+                            IconName::Star,
+                            LayerAction::SetFavourite(true),
+                        )
+                    }
                 }),
                 Some(LayerRow::command(
                     "Sign out",

@@ -1,8 +1,8 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::{
-    BoxShadow, Div, ElementId, MouseButton, Pixels, Stateful, black, div, hsla, linear_color_stop,
-    linear_gradient, prelude::*, px, transparent_black, white,
+    BoxShadow, Div, ElementId, Hsla, MouseButton, Pixels, Stateful, black, div, hsla,
+    linear_color_stop, linear_gradient, prelude::*, px, transparent_black, white,
 };
 
 use crate::theme::Palette;
@@ -34,14 +34,22 @@ pub fn icon_button(id: &'static str, icon: IconName, palette: &Palette) -> State
         .child(Icon::new(icon).size_4())
 }
 
+pub fn raised(this: Stateful<Div>, on: bool, palette: &Palette) -> Stateful<Div> {
+    let this = this.border_1();
+    if on {
+        this.bg(palette.raised)
+            .border_color(palette.raised_border)
+            .shadow(vec![
+                BoxShadow::new(px(0.), px(1.), black().opacity(0.1)).blur_radius(px(3.)),
+            ])
+    } else {
+        this.border_color(transparent_black())
+    }
+}
+
 pub fn sidebar_row(id: impl Into<ElementId>, selected: bool, palette: &Palette) -> Stateful<Div> {
-    let Palette {
-        hover,
-        raised,
-        raised_border,
-        ..
-    } = *palette;
-    div()
+    let hover = palette.hover;
+    let row = div()
         .id(id)
         .flex()
         .flex_shrink_0()
@@ -49,25 +57,23 @@ pub fn sidebar_row(id: impl Into<ElementId>, selected: bool, palette: &Palette) 
         .gap_2()
         .h(px(30.))
         .px_2()
-        .rounded(px(7.))
-        .border_1()
-        .map(|this| {
-            if selected {
-                this.bg(raised).border_color(raised_border).shadow(vec![
-                    BoxShadow::new(px(0.), px(1.), black().opacity(0.1)).blur_radius(px(3.)),
-                ])
-            } else {
-                this.border_color(transparent_black())
-                    .hover(|style| style.bg(hover))
-            }
-        })
+        .rounded(px(7.));
+    raised(row, selected, palette).when(!selected, |this| this.hover(|style| style.bg(hover)))
+}
+
+fn hue(name: &str) -> u32 {
+    name.bytes().fold(0u32, |acc, byte| {
+        acc.wrapping_mul(31).wrapping_add(byte as u32)
+    }) % 360
+}
+
+pub fn tint(name: &str) -> Hsla {
+    hsla(hue(name) as f32 / 360., 0.62, 0.64, 1.)
 }
 
 pub fn avatar(name: &str, size: Pixels, round: bool) -> Div {
-    let hue = name.bytes().fold(0u32, |acc, byte| {
-        acc.wrapping_mul(31).wrapping_add(byte as u32)
-    }) % 360;
-    let from = hsla(hue as f32 / 360., 0.62, 0.64, 1.);
+    let hue = hue(name);
+    let from = tint(name);
     let to = hsla(((hue + 40) % 360) as f32 / 360., 0.58, 0.48, 1.);
     let initial = name
         .chars()

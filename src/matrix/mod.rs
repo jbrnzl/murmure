@@ -17,7 +17,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::JoinHandle;
 
 use crate::flavor;
-use crate::model::{Account, Member, Room, Row};
+use crate::model::{Account, Member, Room, Row, Space};
 
 const OLDER_BATCH: u16 = 40;
 
@@ -37,6 +37,7 @@ pub enum Command {
     LoadOlder,
     LoadMembers,
     StartChat(String),
+    SetFavourite(bool),
     Logout,
     SessionExpired,
 }
@@ -50,7 +51,10 @@ pub enum Event {
     },
     OpenUrl(String),
     SignedIn(Account),
-    Rooms(Vec<Room>),
+    Rooms {
+        rooms: Vec<Room>,
+        spaces: Vec<Space>,
+    },
     Timeline {
         room_id: SharedString,
         rows: Vec<Row>,
@@ -214,6 +218,19 @@ async fn run(
                                 Event::Error(format!("Could not start the conversation: {error:#}"))
                             }
                         });
+                    });
+                }
+            }
+            Command::SetFavourite(favourite) => {
+                if let Some(timeline) = session.as_ref().and_then(|s| s.timeline.clone()) {
+                    let events = events.clone();
+                    tokio::spawn(async move {
+                        if let Err(error) = timeline.room().set_is_favourite(favourite, None).await
+                        {
+                            let _ = events.send(Event::Error(format!(
+                                "Could not update favourites: {error}"
+                            )));
+                        }
                     });
                 }
             }

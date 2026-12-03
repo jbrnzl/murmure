@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use gpui_kit::SharedString;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -8,7 +10,7 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Section; 3] = [Section::Favourites, Section::People, Section::Rooms];
+    pub const LISTED: [Section; 2] = [Section::People, Section::Rooms];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -35,6 +37,13 @@ pub struct Room {
     pub encrypted: bool,
     pub unread: u64,
     pub highlight: bool,
+}
+
+#[derive(Clone)]
+pub struct Space {
+    pub id: SharedString,
+    pub name: SharedString,
+    pub rooms: HashSet<SharedString>,
 }
 
 #[derive(Clone)]

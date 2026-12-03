@@ -100,6 +100,16 @@ direct = room(None, None, direct=True)
 call("PUT", "/_matrix/client/v3/user/@alice:localhost/account_data/m.direct",
      {"@bob:localhost": [direct]}, alice)
 send(bob, direct, "Are you free for a quick call this afternoon?")
+
+def space(name, children):
+    space_id = call("POST", "/_matrix/client/v3/createRoom",
+        {"name": name, "preset": "private_chat", "creation_content": {"type": "m.space"}}, alice)["room_id"]
+    for child in children:
+        call("PUT", f"/_matrix/client/v3/rooms/{space_id}/state/m.space.child/{child}",
+             {"via": ["localhost"]}, alice)
+
+space("Work", [dev, crit])
+space("Friends", [direct])
 EOF
 }
 

@@ -1,10 +1,14 @@
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use futures_util::{StreamExt as _, pin_mut};
 use gpui_kit::SharedString;
 use matrix_sdk::Room as SdkRoom;
-use matrix_sdk::ruma::MilliSecondsSinceUnixEpoch;
+use matrix_sdk::deserialized_responses::SyncOrStrippedState;
+use matrix_sdk::ruma::events::SyncStateEvent;
 use matrix_sdk::ruma::events::room::message::MessageType;
+use matrix_sdk::ruma::events::space::child::SpaceChildEventContent;
+use matrix_sdk::ruma::{MilliSecondsSinceUnixEpoch, OwnedRoomId, RoomId};
 use matrix_sdk_ui::RoomListService;
 use matrix_sdk_ui::eyeball_im::Vector;
 use matrix_sdk_ui::room_list_service::filters::new_filter_joined;
@@ -15,7 +19,7 @@ use matrix_sdk_ui::timeline::{
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::Event;
-use crate::model::{Message, Room, Row, Section};
+use crate::model::{Message, Room, Row, Section, Space};
 
 const ROOM_LIST_PAGE: usize = 10_000;
 
@@ -37,13 +41,79 @@ pub async fn watch_rooms(service: Arc<RoomListService>, events: UnboundedSender<
             diff.apply(&mut items);
         }
         let mut rooms = Vec::with_capacity(items.len());
+        let mut space_rooms = Vec::new();
         for item in &items {
-            rooms.push(room_summary(item).await);
+            if item.is_space() {
+                space_rooms.push(&**item);
+            } else {
+                rooms.push(room_summary(item).await);
+            }
         }
-        if events.send(Event::Rooms(rooms)).is_err() {
+        let spaces = spaces(&space_rooms).await;
+        if events.send(Event::Rooms { rooms, spaces }).is_err() {
             break;
         }
     }
+}
+
+async fn spaces(rooms: &[&SdkRoom]) -> Vec<Space> {
+    let mut children: HashMap<OwnedRoomId, Vec<OwnedRoomId>> = HashMap::new();
+    for room in rooms {
+        let events = room
+            .get_state_events_static::<SpaceChildEventContent>()
+            .await
+            .unwrap_or_default();
+        let ids = events
+            .into_iter()
+            .filter_map(|raw| match raw.deserialize().ok()? {
+                SyncOrStrippedState::Sync(SyncStateEvent::Original(event))
+                    if !event.content.via.is_empty() =>
+                {
+                    Some(event.state_key)
+                }
+                _ => None,
+            })
+            .collect();
+        children.insert(room.room_id().to_owned(), ids);
+    }
+
+    let nested: HashSet<&OwnedRoomId> = children
+        .values()
+        .flatten()
+        .filter(|id| children.contains_key(*id))
+        .collect();
+    rooms
+        .iter()
+        .filter(|room| !nested.contains(&room.room_id().to_owned()))
+        .map(|room| Space {
+            id: room.room_id().to_string().into(),
+            name: room
+                .cached_display_name()
+                .map(|name| name.to_string())
+                .unwrap_or_else(|| room.room_id().to_string())
+                .into(),
+            rooms: descendants(room.room_id(), &children),
+        })
+        .collect()
+}
+
+fn descendants(
+    space: &RoomId,
+    children: &HashMap<OwnedRoomId, Vec<OwnedRoomId>>,
+) -> HashSet<SharedString> {
+    let mut rooms = HashSet::new();
+    let mut visited = HashSet::from([space]);
+    let mut pending = vec![space];
+    while let Some(space) = pending.pop() {
+        for child in children.get(space).into_iter().flatten() {
+            if !children.contains_key(child) {
+                rooms.insert(child.to_string().into());
+            } else if visited.insert(child) {
+                pending.push(child);
+            }
+        }
+    }
+    rooms
 }
 
 async fn room_summary(room: &SdkRoom) -> Room {
