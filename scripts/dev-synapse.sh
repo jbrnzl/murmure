@@ -46,7 +46,7 @@ EOF
 
 seed() {
   URL="$URL" PASSWORD="$PASSWORD" python3 - <<'EOF'
-import json, os, struct, urllib.request, uuid, zlib
+import base64, hashlib, json, os, struct, subprocess, urllib.request, uuid, zlib
 
 URL, PASSWORD = os.environ["URL"], os.environ["PASSWORD"]
 
@@ -83,9 +83,9 @@ def png(width, height, pixel):
             + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
             + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
-def upload(token, data):
+def upload(token, data, kind="image/png"):
     request = urllib.request.Request(URL + "/_matrix/media/v3/upload", method="POST", data=data)
-    request.add_header("Content-Type", "image/png")
+    request.add_header("Content-Type", kind)
     request.add_header("Authorization", f"Bearer {token}")
     with urllib.request.urlopen(request) as response:
         return json.load(response)["content_uri"]
@@ -102,6 +102,28 @@ def pictures(room):
     call("PUT", f"/_matrix/client/v3/rooms/{room}/send/m.room.message/{uuid.uuid4()}",
          {"msgtype": "m.image", "body": "sidebar-sketch.png", "url": upload(bob, sketch),
           "info": {"w": 960, "h": 600, "mimetype": "image/png", "size": len(sketch)}}, bob)
+
+def media(room):
+    study = png(3000, 2000, lambda x, y: (250, 248, 244) if (x // 250 + y // 250) % 2
+                else (228 - y // 20, 234 - x // 30, 244))
+    info = {"w": 3000, "h": 2000, "mimetype": "image/png", "size": len(study)}
+    event(bob, room, "m.room.message",
+          {"msgtype": "m.image", "body": "window-study.png", "url": upload(bob, study), "info": info})
+    # An encrypted file in a plain event is decrypted and scaled by the client, with no room keys to set up.
+    key, iv = os.urandom(32), os.urandom(8) + bytes(8)
+    sealed = subprocess.run(["openssl", "enc", "-aes-256-ctr", "-K", key.hex(), "-iv", iv.hex()],
+                            input=study, capture_output=True, check=True).stdout
+    unpadded = lambda data, altchars=None: base64.b64encode(data, altchars).decode().rstrip("=")
+    event(bob, room, "m.room.message",
+          {"msgtype": "m.image", "body": "window-study-sealed.png", "info": info,
+           "file": {"v": "v2", "url": upload(bob, sealed, "application/octet-stream"),
+                    "key": {"kty": "oct", "alg": "A256CTR", "ext": True,
+                            "key_ops": ["encrypt", "decrypt"], "k": unpadded(key, b"-_")},
+                    "iv": unpadded(iv), "hashes": {"sha256": unpadded(hashlib.sha256(sealed).digest())}}})
+    notes = b"Murmure 0.1\n\n- Open an image in large\n- Save a file\n- Paste or drop to attach\n"
+    event(alice, room, "m.room.message",
+          {"msgtype": "m.file", "body": "release-notes.txt", "url": upload(alice, notes, "text/plain"),
+           "info": {"mimetype": "text/plain", "size": len(notes)}})
 
 def actions(room):
     formatted = send(bob, room,
@@ -150,6 +172,7 @@ for sender, text in [
     send(sender, dev, text)
 pictures(dev)
 actions(dev)
+media(dev)
 
 crit = room("Design crit", "Weekly review, Thursdays")
 send(bob, crit, "Dropping the composer mockups here before the review.")
