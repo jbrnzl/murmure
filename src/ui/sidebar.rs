@@ -1,22 +1,29 @@
+use std::time::Duration;
+
 use gpui_kit::assets::IconName;
+use gpui_kit::component::menu::{ContextMenu, ContextMenuExt, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{Icon, InteractiveElementExt as _, h_flex, v_flex};
 use gpui_kit::{
-    Context, Div, ElementId, FontWeight, SharedString, Stateful, Window, div, prelude::*, px,
+    Animation, AnimationExt as _, AnyElement, Context, Div, ElementId, Empty, FontWeight,
+    SharedString, Stateful, Window, div, ease_out_quint, prelude::*, px,
 };
 
-use super::shell::AppShell;
-use super::widgets::{avatar, icon_button, raised, sidebar_row, tint};
+use super::shell::{AppShell, RoomAction, ToggleSidebar};
+use super::widgets::{avatar, hint, hint_for, icon_button, raised, shortcut, sidebar_row, tint};
 use crate::model::{Room, Section, Space};
-use crate::theme::{HEADER_HEIGHT, Palette, SIDEBAR_WIDTH};
+use crate::theme::{HEADER_HEIGHT, Palette, SIDEBAR_DEFAULT_WIDTH};
+
+pub(super) struct ResizeSidebar;
 
 impl AppShell {
     pub(super) fn render_sidebar(
         &mut self,
         _window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    ) -> AnyElement {
         let palette = Palette::of(cx);
+        let width = px(self.prefs.sidebar_width);
         let favourites: Vec<_> = self
             .rooms
             .iter()
@@ -34,8 +41,8 @@ impl AppShell {
             .collect();
         let empty_space = sections.is_empty() && self.space().is_some();
 
-        v_flex()
-            .w(SIDEBAR_WIDTH)
+        let sidebar = v_flex()
+            .w(width)
             .h_full()
             .flex_shrink_0()
             .child(
@@ -78,7 +85,7 @@ impl AppShell {
                         sidebar_row("new-chat", false, &palette)
                             .text_color(palette.text_muted)
                             .on_click(
-                                cx.listener(|this, _, window, cx| this.open_layer(window, cx)),
+                                cx.listener(|this, _, window, cx| this.open_layer("@", window, cx)),
                             )
                             .child(
                                 div()
@@ -87,12 +94,111 @@ impl AppShell {
                                     .w(px(18.))
                                     .child(Icon::new(IconName::Plus).size_3p5()),
                             )
-                            .child("New conversation"),
+                            .child(div().flex_1().child("New conversation"))
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(palette.text_faint)
+                                    .child(shortcut("N")),
+                            ),
                     ),
             )
             .when(!self.spaces.is_empty(), |this| {
                 this.child(self.render_spaces(&palette, cx))
+            });
+
+        if !self.sidebar_toggled {
+            return sidebar.into_any_element();
+        }
+        div()
+            .id("sidebar-slot")
+            .flex()
+            .flex_shrink_0()
+            .justify_end()
+            .overflow_hidden()
+            .child(sidebar)
+            .with_animation(
+                "sidebar-in",
+                Animation::new(Duration::from_millis(220)).with_easing(ease_out_quint()),
+                move |this, delta| this.w(width * delta).opacity(delta),
+            )
+            .into_any_element()
+    }
+
+    pub(super) fn render_sidebar_handle(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        div()
+            .id("sidebar-resize")
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(self.sidebar_width() - px(4.))
+            .w(px(8.))
+            .occlude()
+            .cursor_col_resize()
+            .on_drag(ResizeSidebar, |_, _, _, cx| cx.new(|_| Empty))
+            .on_double_click(
+                cx.listener(|this, _, _, cx| this.resize_sidebar(SIDEBAR_DEFAULT_WIDTH, cx)),
+            )
+    }
+
+    pub(super) fn render_sidebar_toggle(
+        &self,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let label = if self.prefs.sidebar_hidden {
+            "Show sidebar"
+        } else {
+            "Hide sidebar"
+        };
+        icon_button("toggle-sidebar", IconName::PanelLeft, palette)
+            .absolute()
+            .top(px(10.))
+            // Sits after the window buttons, which macOS draws on the left.
+            .left(px(if cfg!(target_os = "macos") { 78. } else { 10. }))
+            .tooltip(hint_for(label, ToggleSidebar))
+            .on_click(
+                cx.listener(|this, _, window, cx| this.toggle_sidebar(&ToggleSidebar, window, cx)),
+            )
+    }
+
+    fn room_menu(
+        &self,
+        element: Stateful<Div>,
+        room: &Room,
+        cx: &mut Context<Self>,
+    ) -> ContextMenu<Stateful<Div>> {
+        let shell = cx.weak_entity();
+        let room_id = room.id.clone();
+        let favourite = room.section == Section::Favourites;
+        element.context_menu(move |menu, _, _| {
+            let item = |label: &'static str, icon: IconName, action: RoomAction| {
+                let (shell, room_id) = (shell.clone(), room_id.clone());
+                PopupMenuItem::new(label)
+                    .icon(icon)
+                    .on_click(move |_, window, cx| {
+                        let _ = shell.update(cx, |this, cx| {
+                            this.run_room_action(&room_id, action, window, cx)
+                        });
+                    })
+            };
+            menu.item(if favourite {
+                item(
+                    "Remove from favourites",
+                    IconName::StarOff,
+                    RoomAction::SetFavourite(false),
+                )
+            } else {
+                item(
+                    "Add to favourites",
+                    IconName::Star,
+                    RoomAction::SetFavourite(true),
+                )
             })
+            .item(item("Copy link", IconName::Link, RoomAction::CopyLink))
+            .separator()
+            .item(item("Leave conversation…", IconName::LogOut, RoomAction::Leave).danger())
+        })
     }
 
     fn render_favourite(
@@ -122,7 +228,7 @@ impl AppShell {
             .h(px(44.))
             .rounded(px(9.));
 
-        raised(tile, selected, palette)
+        let tile = raised(tile, selected, palette)
             .when(!selected, |this| {
                 this.bg(control).hover(|style| style.bg(pressed))
             })
@@ -139,7 +245,8 @@ impl AppShell {
                         .rounded_full()
                         .bg(palette.accent),
                 )
-            })
+            });
+        self.room_menu(tile, room, cx)
     }
 
     fn render_spaces(&self, palette: &Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -222,18 +329,14 @@ impl AppShell {
                 .bg(control)
                 .hover(|style| style.bg(selected))
                 .text_color(palette.text_muted)
-                .on_click(cx.listener(|this, _, window, cx| this.open_layer(window, cx)))
+                .on_click(cx.listener(|this, _, window, cx| this.open_layer("", window, cx)))
                 .child(Icon::new(IconName::Search).size_3p5())
                 .child(div().flex_1().child("Search"))
                 .child(
                     div()
                         .text_size(px(11.))
                         .text_color(palette.text_faint)
-                        .child(if cfg!(target_os = "macos") {
-                            "⌘K"
-                        } else {
-                            "Ctrl K"
-                        }),
+                        .child(shortcut("K")),
                 ),
         )
     }
@@ -272,6 +375,7 @@ impl AppShell {
             )
             .child(
                 icon_button("sign-out", IconName::LogOut, palette)
+                    .tooltip(hint("Sign out"))
                     .on_click(cx.listener(|this, _, window, cx| this.confirm_sign_out(window, cx))),
             )
     }
@@ -313,7 +417,7 @@ impl AppShell {
         let unread = room.unread > 0 || room.highlight;
         let room_id = room.id.clone();
 
-        sidebar_row(ElementId::from(room.id.clone()), selected, palette)
+        let row = sidebar_row(ElementId::from(room.id.clone()), selected, palette)
             .on_click(cx.listener(move |this, _, _, cx| this.select_room(room_id.clone(), cx)))
             .child(avatar(&room.name, px(18.), room.direct))
             .child(
@@ -342,6 +446,7 @@ impl AppShell {
                 } else {
                     count.text_color(palette.text_muted)
                 })
-            })
+            });
+        self.room_menu(row, room, cx)
     }
 }

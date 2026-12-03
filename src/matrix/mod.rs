@@ -37,7 +37,11 @@ pub enum Command {
     LoadOlder,
     LoadMembers,
     StartChat(String),
-    SetFavourite(bool),
+    SetFavourite {
+        room_id: SharedString,
+        favourite: bool,
+    },
+    LeaveRoom(SharedString),
     Logout,
     SessionExpired,
 }
@@ -64,6 +68,7 @@ pub enum Event {
         members: Vec<Member>,
     },
     ChatStarted(SharedString),
+    RoomLeft(SharedString),
     Error(String),
 }
 
@@ -221,15 +226,29 @@ async fn run(
                     });
                 }
             }
-            Command::SetFavourite(favourite) => {
-                if let Some(timeline) = session.as_ref().and_then(|s| s.timeline.clone()) {
-                    let events = events.clone();
+            Command::SetFavourite { room_id, favourite } => {
+                if let Some(session) = &session {
+                    let (client, events) = (session.client.clone(), events.clone());
                     tokio::spawn(async move {
-                        if let Err(error) = timeline.room().set_is_favourite(favourite, None).await
-                        {
+                        let done = async {
+                            let room = known_room(&client, &room_id)?;
+                            room.set_is_favourite(favourite, None).await?;
+                            anyhow::Ok(())
+                        };
+                        if let Err(error) = done.await {
                             let _ = events.send(Event::Error(format!(
-                                "Could not update favourites: {error}"
+                                "Could not update favourites: {error:#}"
                             )));
+                        }
+                    });
+                }
+            }
+            Command::LeaveRoom(room_id) => {
+                if let Some(session) = &mut session {
+                    let _ = events.send(match leave_room(session, &room_id).await {
+                        Ok(()) => Event::RoomLeft(room_id),
+                        Err(error) => {
+                            Event::Error(format!("Could not leave the conversation: {error:#}"))
                         }
                     });
                 }
@@ -364,15 +383,11 @@ async fn open_room(
     }
     session.timeline = None;
 
-    let id = RoomId::parse(room_id.as_ref())?;
-    let room = session
-        .client
-        .get_room(&id)
-        .context("this room is not known yet")?;
+    let room = known_room(&session.client, &room_id)?;
     session
         .sync_service
         .room_list_service()
-        .set_room_subscriptions(&[&id])
+        .set_room_subscriptions(&[room.room_id()])
         .await;
 
     let timeline = Arc::new(room.timeline().await?);
@@ -386,6 +401,28 @@ async fn open_room(
     tokio::spawn(async move {
         let _ = timeline.mark_as_read(ReceiptType::Read).await;
     });
+    Ok(())
+}
+
+fn known_room(client: &Client, room_id: &str) -> Result<SdkRoom> {
+    client
+        .get_room(&RoomId::parse(room_id)?)
+        .context("this room is not known yet")
+}
+
+async fn leave_room(session: &mut Session, room_id: &str) -> Result<()> {
+    let room = known_room(&session.client, room_id)?;
+    room.leave().await?;
+    let open = session
+        .timeline
+        .as_ref()
+        .map(|timeline| timeline.room().room_id());
+    if open == Some(room.room_id()) {
+        if let Some(task) = session.timeline_task.take() {
+            task.abort();
+        }
+        session.timeline = None;
+    }
     Ok(())
 }
 

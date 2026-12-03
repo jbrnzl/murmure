@@ -1,4 +1,5 @@
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui_kit::component::button::ButtonVariant;
 use gpui_kit::component::command::CommandState;
@@ -6,20 +7,35 @@ use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::component::message_scroller::MessageScrollerState;
 use gpui_kit::component::{InteractiveElementExt as _, WindowExt as _};
 use gpui_kit::{
-    Context, Div, Entity, FocusHandle, ListOffset, MouseButton, MouseMoveEvent, PathPromptOptions,
-    SharedString, Stateful, Subscription, Task, Window, WindowControlArea, actions, div,
-    prelude::*, px,
+    ClipboardItem, Context, Div, DragMoveEvent, Entity, FocusHandle, ListOffset, MouseButton,
+    MouseMoveEvent, PathPromptOptions, Pixels, SharedString, Stateful, Subscription, Task, Window,
+    WindowControlArea, actions, div, prelude::*, px,
 };
 
 use super::layer::LayerAction;
+use super::sidebar::ResizeSidebar;
+use super::toast::Toast;
 use super::widgets::tint;
 
 use crate::flavor;
 use crate::matrix::{Command, Event, Matrix};
 use crate::model::{Account, Member, Room, Row, Space};
-use crate::theme::{self, HEADER_HEIGHT, Palette};
+use crate::prefs::Prefs;
+use crate::theme::{self, HEADER_HEIGHT, Palette, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH};
 
-actions!(murmure, [ToggleLayer]);
+actions!(
+    murmure,
+    [ToggleLayer, NewConversation, ToggleSidebar, ToggleInfo]
+);
+
+const PREFS_SAVE_DELAY: Duration = Duration::from_millis(400);
+
+#[derive(Clone, Copy)]
+pub(super) enum RoomAction {
+    SetFavourite(bool),
+    CopyLink,
+    Leave,
+}
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Phase {
@@ -52,6 +68,11 @@ pub struct AppShell {
     pub(super) password: Entity<InputState>,
     pub(super) composer: Entity<TextareaState>,
     pub(super) scroller: Entity<MessageScrollerState>,
+    pub(super) prefs: Prefs,
+    pub(super) sidebar_toggled: bool,
+    prefs_save: Option<Task<()>>,
+    pub(super) toast: Option<Toast>,
+    pub(super) toast_timer: Option<Task<()>>,
     drag_armed: bool,
     _subscriptions: Vec<Subscription>,
     _events: Task<()>,
@@ -140,6 +161,11 @@ impl AppShell {
             password,
             composer,
             scroller,
+            prefs: Prefs::load(),
+            sidebar_toggled: false,
+            prefs_save: None,
+            toast: None,
+            toast_timer: None,
             drag_armed: false,
             _subscriptions: subscriptions,
             _events: pump,
@@ -188,9 +214,14 @@ impl AppShell {
                 }
             }
             Event::ChatStarted(room_id) => self.select_room(room_id, cx),
+            Event::RoomLeft(room_id) => {
+                if self.selected.as_ref() == Some(&room_id) {
+                    self.close_timeline(cx);
+                }
+            }
             Event::Error(message) => {
                 self.loading_older = false;
-                window.push_notification(message, cx);
+                self.show_toast(message, true, cx);
             }
         }
         cx.notify();
@@ -261,6 +292,102 @@ impl AppShell {
             self.matrix.send(Command::LoadMembers);
         }
         cx.notify();
+    }
+
+    fn toggle_info_action(&mut self, _: &ToggleInfo, _: &mut Window, cx: &mut Context<Self>) {
+        if self.selected.is_some() {
+            self.toggle_info(cx);
+        }
+    }
+
+    pub(super) fn sidebar_width(&self) -> Pixels {
+        if self.prefs.sidebar_hidden {
+            px(0.)
+        } else {
+            px(self.prefs.sidebar_width)
+        }
+    }
+
+    pub(super) fn toggle_sidebar(
+        &mut self,
+        _: &ToggleSidebar,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.prefs.sidebar_hidden = !self.prefs.sidebar_hidden;
+        self.sidebar_toggled = true;
+        self.save_prefs(cx);
+    }
+
+    pub(super) fn resize_sidebar(&mut self, width: f32, cx: &mut Context<Self>) {
+        self.prefs.sidebar_width = width.clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH);
+        self.save_prefs(cx);
+    }
+
+    fn save_prefs(&mut self, cx: &mut Context<Self>) {
+        let prefs = self.prefs;
+        self.prefs_save = Some(cx.spawn(async move |_, cx| {
+            cx.background_executor().timer(PREFS_SAVE_DELAY).await;
+            prefs.save();
+        }));
+        cx.notify();
+    }
+
+    pub(super) fn run_room_action(
+        &mut self,
+        room_id: &SharedString,
+        action: RoomAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            RoomAction::SetFavourite(favourite) => self.matrix.send(Command::SetFavourite {
+                room_id: room_id.clone(),
+                favourite,
+            }),
+            RoomAction::CopyLink => {
+                let mut link = format!("https://matrix.to/#/{room_id}");
+                let server = self
+                    .account
+                    .as_ref()
+                    .and_then(|account| account.user_id.split_once(':'));
+                if let Some((_, server)) = server {
+                    link.push_str("?via=");
+                    link.push_str(server);
+                }
+                cx.write_to_clipboard(ClipboardItem::new_string(link));
+                self.show_toast("Link copied", false, cx);
+            }
+            RoomAction::Leave => self.confirm_leave(room_id, window, cx),
+        }
+    }
+
+    fn confirm_leave(
+        &mut self,
+        room_id: &SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(room) = self.rooms.iter().find(|room| &room.id == room_id) else {
+            return;
+        };
+        let title = SharedString::from(format!("Leave {}?", room.name));
+        let (matrix, room_id) = (self.matrix.clone(), room_id.clone());
+        let surface = Palette::of(cx).surface;
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let (matrix, room_id) = (matrix.clone(), room_id.clone());
+            alert
+                .bg(surface)
+                .title(title.clone())
+                .description("You may need a new invitation to come back.")
+                .confirm()
+                .ok_text("Leave")
+                .ok_variant(ButtonVariant::Danger)
+                .on_ok(move |_, _, _| {
+                    matrix.send(Command::LeaveRoom(room_id.clone()));
+                    true
+                })
+        });
     }
 
     pub(super) fn confirm_sign_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -434,6 +561,9 @@ impl Render for AppShell {
             .size_full()
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::toggle_layer))
+            .on_action(cx.listener(Self::new_conversation))
+            .on_action(cx.listener(Self::toggle_sidebar))
+            .on_action(cx.listener(Self::toggle_info_action))
             .bg(palette.wash)
             .text_color(palette.text)
             .text_size(px(13.));
@@ -444,11 +574,25 @@ impl Render for AppShell {
             }
             Phase::SignedOut | Phase::SigningIn { .. } => root.child(self.render_login(window, cx)),
             Phase::Ready => root
+                .on_drag_move(
+                    cx.listener(|this, event: &DragMoveEvent<ResizeSidebar>, _, cx| {
+                        this.resize_sidebar(event.event.position.x.into(), cx);
+                    }),
+                )
                 .when_some(space_tint, |this, tint| {
                     this.child(div().absolute().inset_0().bg(tint.opacity(0.16)))
                 })
-                .child(self.render_sidebar(window, cx))
+                .when(!self.prefs.sidebar_hidden, |this| {
+                    this.child(self.render_sidebar(window, cx))
+                })
                 .child(self.render_conversation(window, cx))
+                .when(!self.prefs.sidebar_hidden, |this| {
+                    this.child(self.render_sidebar_handle(cx))
+                })
+                .child(self.render_sidebar_toggle(&palette, cx))
+                .when_some(self.toast.clone(), |this, toast| {
+                    this.child(self.render_toast(&toast, &palette, cx))
+                })
                 .when(self.layer_open, |this| {
                     this.child(self.render_layer(window, cx))
                 }),

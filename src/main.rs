@@ -1,6 +1,7 @@
 mod flavor;
 mod matrix;
 mod model;
+mod prefs;
 mod theme;
 mod ui;
 
@@ -10,7 +11,7 @@ use gpui_kit::{
     actions, point, prelude::*, px, size,
 };
 
-use ui::{AppShell, ToggleLayer};
+use ui::{AppShell, NewConversation, ToggleInfo, ToggleLayer, ToggleSidebar};
 
 actions!(murmure, [Quit]);
 
@@ -20,17 +21,13 @@ fn main() {
         .run(|cx| {
             gpui_kit::init(cx);
 
+            let mac = cfg!(target_os = "macos");
             cx.bind_keys([
                 KeyBinding::new("cmd-q", Quit, None),
-                KeyBinding::new(
-                    if cfg!(target_os = "macos") {
-                        "cmd-k"
-                    } else {
-                        "ctrl-k"
-                    },
-                    ToggleLayer,
-                    None,
-                ),
+                KeyBinding::new(if mac { "cmd-k" } else { "ctrl-k" }, ToggleLayer, None),
+                KeyBinding::new(if mac { "cmd-n" } else { "ctrl-n" }, NewConversation, None),
+                KeyBinding::new(if mac { "cmd-s" } else { "ctrl-s" }, ToggleSidebar, None),
+                KeyBinding::new(if mac { "cmd-i" } else { "ctrl-i" }, ToggleInfo, None),
             ]);
             cx.on_action(|_: &Quit, cx| cx.quit());
             cx.on_window_closed(|cx, _| {

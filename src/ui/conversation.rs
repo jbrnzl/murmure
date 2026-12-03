@@ -9,8 +9,8 @@ use gpui_kit::{
     Pixels, StyleRefinement, WeakEntity, Window, black, div, ease_out_quint, prelude::*, px,
 };
 
-use super::shell::AppShell;
-use super::widgets::{avatar, icon_button};
+use super::shell::{AppShell, ToggleInfo};
+use super::widgets::{avatar, hint, hint_for, icon_button};
 use crate::model::{Member, Message, Room, Row};
 use crate::theme::{HEADER_HEIGHT, Palette, SHEET_RADIUS};
 
@@ -25,8 +25,9 @@ impl AppShell {
         let sheet = v_flex()
             .flex_1()
             .min_w_0()
-            .rounded_tl(SHEET_RADIUS)
-            .rounded_bl(SHEET_RADIUS)
+            .when(!self.prefs.sidebar_hidden, |this| {
+                this.rounded_tl(SHEET_RADIUS).rounded_bl(SHEET_RADIUS)
+            })
             .bg(palette.surface)
             .shadow(vec![
                 BoxShadow::new(px(0.), px(0.), black().opacity(0.14)).blur_radius(px(18.)),
@@ -153,6 +154,7 @@ impl AppShell {
                     icon_button("room-info", IconName::PanelRight, palette)
                         .rounded_full()
                         .bg(if info_open { selected } else { control })
+                        .tooltip(hint_for("Room info", ToggleInfo))
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_info(cx))),
                 ),
             )
@@ -182,6 +184,7 @@ impl AppShell {
                     icon_button("attach", IconName::Plus, palette)
                         .rounded_full()
                         .bg(control)
+                        .tooltip(hint("Attach a file"))
                         .on_click(cx.listener(|this, _, _, cx| this.attach(cx))),
                 )
                 .child(
@@ -208,6 +211,7 @@ impl AppShell {
                                 this.bg(control).text_color(palette.text_faint)
                             }
                         })
+                        .tooltip(hint("Send"))
                         .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
                         .child(Icon::new(IconName::ArrowUp).size_4()),
                 ),

@@ -1,8 +1,9 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
-    BoxShadow, Div, ElementId, Hsla, MouseButton, Pixels, Stateful, black, div, hsla,
-    linear_color_stop, linear_gradient, prelude::*, px, transparent_black, white,
+    Action, AnyView, App, BoxShadow, Div, ElementId, Hsla, MouseButton, Pixels, Stateful, Window,
+    black, div, hsla, linear_color_stop, linear_gradient, prelude::*, px, transparent_black, white,
 };
 
 use crate::theme::Palette;
@@ -32,6 +33,25 @@ pub fn icon_button(id: &'static str, icon: IconName, palette: &Palette) -> State
             cx.stop_propagation();
         })
         .child(Icon::new(icon).size_4())
+}
+
+pub fn hint(label: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView {
+    move |window, cx| Tooltip::new(label).build(window, cx)
+}
+
+pub fn hint_for(
+    label: &'static str,
+    action: impl Action,
+) -> impl Fn(&mut Window, &mut App) -> AnyView {
+    move |window, cx| Tooltip::new(label).action(&action, None).build(window, cx)
+}
+
+pub fn shortcut(key: &str) -> String {
+    if cfg!(target_os = "macos") {
+        format!("⌘{key}")
+    } else {
+        format!("Ctrl {key}")
+    }
 }
 
 pub fn raised(this: Stateful<Div>, on: bool, palette: &Palette) -> Stateful<Div> {

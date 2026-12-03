@@ -1,7 +1,9 @@
 use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode, ThemeToken};
 use gpui_kit::{App, Hsla, Pixels, Window, black, px, rgb, transparent_black, white};
 
-pub const SIDEBAR_WIDTH: Pixels = px(236.);
+pub const SIDEBAR_DEFAULT_WIDTH: f32 = 236.;
+pub const SIDEBAR_MIN_WIDTH: f32 = 224.;
+pub const SIDEBAR_MAX_WIDTH: f32 = 440.;
 pub const SHEET_RADIUS: Pixels = px(14.);
 pub const HEADER_HEIGHT: Pixels = px(48.);
 
@@ -132,6 +134,8 @@ pub fn sync(window: &mut Window, cx: &mut App) {
     // The window surface paints this token, so clearing it lets the blur show through.
     // Dialogs paint it too and need their own background.
     let clear = transparent_black();
-    Theme::global_mut(cx).tokens.background = ThemeToken::new(clear, clear.into());
+    let tokens = &mut Theme::global_mut(cx).tokens;
+    tokens.background = ThemeToken::new(clear, clear.into());
+    tokens.popover = ThemeToken::new(palette.layer, palette.layer.into());
     cx.refresh_windows();
 }

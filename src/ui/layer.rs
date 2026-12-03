@@ -8,11 +8,11 @@ use gpui_kit::{
     Window, black, div, ease_out_quint, prelude::*, px,
 };
 
-use super::shell::{AppShell, ToggleLayer};
+use super::shell::{AppShell, NewConversation, ToggleLayer};
 use super::widgets::avatar;
 use crate::matrix::Command;
 use crate::model::Section;
-use crate::theme::{Palette, SIDEBAR_WIDTH};
+use crate::theme::Palette;
 
 #[derive(Clone)]
 pub(super) enum LayerAction {
@@ -114,16 +114,25 @@ impl AppShell {
         if self.layer_open {
             self.close_layer(window, cx);
         } else {
-            self.open_layer(window, cx);
+            self.open_layer("", window, cx);
         }
     }
 
-    pub(super) fn open_layer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn new_conversation(
+        &mut self,
+        _: &NewConversation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_layer("@", window, cx);
+    }
+
+    pub(super) fn open_layer(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.account.is_none() {
             return;
         }
         self.command.update(cx, |state, cx| {
-            state.set_query("", window, cx);
+            state.set_query(query, window, cx);
             state.focus(window, cx);
         });
         self.layer_open = true;
@@ -154,7 +163,10 @@ impl AppShell {
             LayerAction::StartChat(user_id) => self.matrix.send(Command::StartChat(user_id)),
             LayerAction::ToggleInfo => self.toggle_info(cx),
             LayerAction::SetFavourite(favourite) => {
-                self.matrix.send(Command::SetFavourite(favourite))
+                if let Some(room_id) = self.selected.clone() {
+                    self.matrix
+                        .send(Command::SetFavourite { room_id, favourite });
+                }
             }
             LayerAction::SignOut => {
                 self.layer_open = false;
@@ -171,7 +183,7 @@ impl AppShell {
         let needle = query.to_lowercase();
         let mut sections = Vec::new();
 
-        if query.starts_with('@') {
+        if query.len() > 1 && query.starts_with('@') {
             sections.push((
                 "New conversation",
                 vec![LayerRow {
@@ -324,7 +336,7 @@ impl AppShell {
             .justify_center()
             .items_start()
             .pt(px(84.))
-            .pl(SIDEBAR_WIDTH)
+            .pl(self.sidebar_width())
             .bg(palette.backdrop)
             .on_mouse_down(
                 MouseButton::Left,
