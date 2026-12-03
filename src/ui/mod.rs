@@ -1,4 +1,6 @@
 mod conversation;
+mod decode;
+mod files;
 mod invitation;
 mod layer;
 mod login;
@@ -7,8 +9,10 @@ mod message;
 mod notifications;
 mod shell;
 mod sidebar;
+mod staged;
 mod toast;
 mod verify;
+mod viewer;
 mod widgets;
 
 pub use message::CancelCompose;

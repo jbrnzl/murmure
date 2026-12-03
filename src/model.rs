@@ -85,6 +85,13 @@ pub struct ImagePreview {
 }
 
 #[derive(Clone)]
+pub struct Attachment {
+    pub media: MediaRequest,
+    pub name: SharedString,
+    pub size: Option<u64>,
+}
+
+#[derive(Clone)]
 pub struct Quote {
     pub sender: SharedString,
     pub excerpt: SharedString,
@@ -116,6 +123,7 @@ pub struct Message {
     pub reactions: Vec<Reaction>,
     pub sender_avatar: Option<SharedString>,
     pub preview: Option<ImagePreview>,
+    pub attachment: Option<Attachment>,
 }
 
 impl Message {
