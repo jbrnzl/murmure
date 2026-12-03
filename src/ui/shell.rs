@@ -20,7 +20,7 @@ use super::layer::LayerAction;
 use super::media::Media;
 use super::message::Compose;
 use super::reading::{Typing, unread_index};
-use super::sidebar::ResizeSidebar;
+use super::sidebar::{Filter, ResizeSidebar};
 use super::staged::Staged;
 use super::toast::Toast;
 use super::verify::VerifyUi;
@@ -66,6 +66,7 @@ pub struct AppShell {
     pub(super) invites: Invites,
     pub(super) spaces: Vec<Space>,
     pub(super) active_space: Option<SharedString>,
+    pub(super) filter: Filter,
     pub(super) selected: Option<SharedString>,
     pub(super) rows: Rc<Vec<Row>>,
     pub(super) loading_older: bool,
@@ -202,6 +203,7 @@ impl AppShell {
             invites: Invites::default(),
             spaces: Vec::new(),
             active_space: None,
+            filter: Filter::default(),
             selected: None,
             rows: Rc::new(Vec::new()),
             loading_older: false,

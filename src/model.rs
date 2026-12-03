@@ -4,25 +4,6 @@ use gpui_kit::SharedString;
 
 use crate::matrix::{MediaRequest, MessageId};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Section {
-    Favourites,
-    People,
-    Rooms,
-}
-
-impl Section {
-    pub const LISTED: [Section; 2] = [Section::People, Section::Rooms];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Section::Favourites => "Favourites",
-            Section::People => "People",
-            Section::Rooms => "Rooms",
-        }
-    }
-}
-
 #[derive(Clone, Copy, Default, PartialEq)]
 pub enum Trust {
     #[default]
@@ -54,7 +35,7 @@ pub struct Room {
     pub id: SharedString,
     pub name: SharedString,
     pub subtitle: SharedString,
-    pub section: Section,
+    pub favourite: bool,
     pub direct: bool,
     pub encrypted: bool,
     pub unread: u64,

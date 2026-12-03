@@ -6,7 +6,7 @@ use matrix_sdk::{Client, Room as SdkRoom, RoomDisplayName};
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::{Event, known_room};
-use crate::model::{Invitation, Room, Section};
+use crate::model::{Invitation, Room};
 
 pub async fn summary(room: &SdkRoom) -> Invitation {
     let direct = room.is_direct().await.unwrap_or(false);
@@ -57,9 +57,6 @@ impl DirectInvites {
             self.0.remove(room.room_id());
         } else if let Some(inviter_id) = self.0.get(room.room_id()) {
             summary.direct = true;
-            if summary.section == Section::Rooms {
-                summary.section = Section::People;
-            }
             if room.topic().is_none_or(|topic| topic.is_empty()) {
                 summary.subtitle = inviter_id.clone();
             }

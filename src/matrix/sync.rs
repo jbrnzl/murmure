@@ -28,7 +28,7 @@ use super::invites::{self, DirectInvites};
 use super::reading::{Readers, Unread};
 use super::{Event, MediaRequest, html};
 use crate::model::{
-    Attachment, ImagePreview, Member, Message, Quote, Reaction, Room, Row, Section, Space, excerpt,
+    Attachment, ImagePreview, Member, Message, Quote, Reaction, Room, Row, Space, excerpt,
     plain_text,
 };
 
@@ -159,20 +159,13 @@ async fn room_summary(room: &SdkRoom) -> Room {
             count => format!("{count} members"),
         },
     };
-    let section = if room.is_favourite() {
-        Section::Favourites
-    } else if direct {
-        Section::People
-    } else {
-        Section::Rooms
-    };
     let (preview, time) = latest_message(room, direct).await.unwrap_or_default();
 
     Room {
         id: room.room_id().to_string().into(),
         name: name.into(),
         subtitle: subtitle.into(),
-        section,
+        favourite: room.is_favourite(),
         direct,
         encrypted: room.encryption_state().is_encrypted(),
         unread: room.num_unread_messages(),

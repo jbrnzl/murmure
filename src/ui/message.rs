@@ -8,7 +8,7 @@ use gpui_kit::component::text::{TextView, TextViewStyle};
 use gpui_kit::component::{Icon, WindowExt as _, h_flex};
 use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, App, BoxShadow, ClickEvent, ClipboardItem, Context,
-    Div, FontWeight, Pixels, SharedString, Stateful, WeakEntity, Window, actions, black, div,
+    Div, FontWeight, Hsla, Pixels, SharedString, Stateful, WeakEntity, Window, actions, black, div,
     ease_out_quint, prelude::*, px, rems, transparent_black,
 };
 
@@ -22,7 +22,7 @@ use crate::theme::Palette;
 actions!(murmure, [CancelCompose]);
 
 const QUICK_REACTIONS: [&str; 6] = ["👍", "❤️", "😂", "😮", "😢", "🎉"];
-const HOVER_GROUP: &str = "message";
+pub(super) const HOVER_GROUP: &str = "message";
 const STRIP_HEIGHT: Pixels = px(34.);
 
 #[derive(Clone)]
@@ -275,11 +275,11 @@ pub(super) fn rich_text(html: &SharedString) -> TextView {
         .selectable(false)
 }
 
-pub(super) fn edited_mark(palette: &Palette) -> Div {
+pub(super) fn edited_mark(color: Hsla) -> Div {
     div()
         .flex_shrink_0()
         .text_size(px(11.))
-        .text_color(palette.text_faint)
+        .text_color(color)
         .child("edited")
 }
 
@@ -291,19 +291,20 @@ pub(super) fn deleted(palette: &Palette) -> Div {
         .child("Message deleted")
 }
 
-pub(super) fn quote(quote: &Quote, palette: &Palette) -> Div {
+pub(super) fn quote(quote: &Quote, color: Hsla) -> Div {
     h_flex()
         .gap_1p5()
-        .max_w(px(520.))
+        .max_w_full()
         .text_size(px(12.))
-        .text_color(palette.text_muted)
+        .line_height(px(18.))
+        .text_color(color)
         .child(
             div()
                 .flex_shrink_0()
                 .w(px(2.))
                 .h(px(13.))
                 .rounded_full()
-                .bg(palette.text_faint),
+                .bg(color.opacity(0.6)),
         )
         .when(!quote.sender.is_empty(), |this| {
             this.child(
@@ -331,9 +332,9 @@ pub(super) fn reactions(
     } = *palette;
     h_flex()
         .flex_wrap()
-        .gap_1()
+        .gap(px(5.))
         .pt_1()
-        .pb_0p5()
+        .when(message.own, |this| this.justify_end())
         .children(
             message
                 .reactions
@@ -343,15 +344,15 @@ pub(super) fn reactions(
                     h_flex()
                         .id(("reaction", index))
                         .gap_1()
-                        .h(px(22.))
-                        .px_2()
+                        .h(px(24.))
+                        .px(px(9.))
                         .rounded_full()
                         .border_1()
-                        .text_size(px(12.))
+                        .text_size(px(12.5))
                         .map(|this| {
                             if reaction.own {
-                                this.bg(accent.opacity(0.14))
-                                    .border_color(accent.opacity(0.45))
+                                this.bg(accent.opacity(0.1))
+                                    .border_color(accent.opacity(0.35))
                                     .hover(|style| style.bg(accent.opacity(0.22)))
                             } else {
                                 this.bg(control)
@@ -363,6 +364,7 @@ pub(super) fn reactions(
                         .child(div().max_w(px(140.)).truncate().child(reaction.key.clone()))
                         .child(
                             div()
+                                .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(if reaction.own { accent } else { text_muted })
                                 .child(reaction.count.to_string()),
                         )
@@ -373,7 +375,6 @@ pub(super) fn reactions(
 pub(super) fn action_bar(
     key: &SharedString,
     message: &Message,
-    leads_group: bool,
     reacting: bool,
     palette: &Palette,
     shell: &WeakEntity<AppShell>,
@@ -387,9 +388,7 @@ pub(super) fn action_bar(
     };
     let bar = h_flex()
         .id("actions")
-        .absolute()
-        .top(px(if leads_group { 6. } else { -1. }))
-        .right(px(16.))
+        .flex_shrink_0()
         .gap_0p5()
         .p(px(1.))
         .rounded_full()

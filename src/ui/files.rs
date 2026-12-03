@@ -1,8 +1,8 @@
 use std::path::Path;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, h_flex};
-use gpui_kit::{Context, Div, SharedString, Stateful, WeakEntity, div, prelude::*, px};
+use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::{Context, Div, FontWeight, SharedString, Stateful, WeakEntity, div, prelude::*, px};
 
 use super::message::{MessageAction, act};
 use super::shell::AppShell;
@@ -44,32 +44,48 @@ pub(super) fn file_chip(
     let size = message
         .attachment
         .as_ref()
-        .and_then(|attachment| attachment.size);
+        .and_then(|attachment| attachment.size)
+        .map_or("File".to_owned(), size_label);
     h_flex()
         .id("file")
-        .my_0p5()
-        .gap_1p5()
-        .px_2()
-        .py_1()
-        .rounded(px(10.))
+        .min_w_0()
+        .gap_2p5()
+        .h(px(50.))
+        .pl(px(9.))
+        .pr_4()
+        .rounded(px(18.))
         .bg(palette.control)
-        .border_1()
-        .border_color(palette.separator)
         .child(
-            Icon::new(IconName::Paperclip)
-                .size_3p5()
-                .text_color(palette.text_muted),
+            div()
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .justify_center()
+                .size(px(32.))
+                .rounded(px(10.))
+                .bg(palette.raised)
+                .text_color(palette.text_muted)
+                .child(Icon::new(IconName::Paperclip).size_4()),
         )
-        .child(div().min_w_0().truncate().child(message.body.clone()))
-        .when_some(size, |this, size| {
-            this.child(
-                div()
-                    .flex_shrink_0()
-                    .text_size(px(11.))
-                    .text_color(palette.text_faint)
-                    .child(size_label(size)),
-            )
-        })
+        .child(
+            v_flex()
+                .min_w_0()
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(13.5))
+                        .line_height(px(18.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(message.body.clone()),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.5))
+                        .line_height(px(14.))
+                        .text_color(palette.text_muted)
+                        .child(size),
+                ),
+        )
         .when(message.attachment.is_some(), |this| {
             this.hover(|style| style.bg(selected))
                 .tooltip(hint("Save…"))

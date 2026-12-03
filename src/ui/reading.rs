@@ -4,7 +4,8 @@ use gpui_kit::component::h_flex;
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
-    Animation, AnimationExt as _, Context, Div, FontWeight, SharedString, div, prelude::*, px,
+    Animation, AnimationExt as _, Context, Div, FontWeight, Pixels, SharedString, div,
+    ease_out_quint, prelude::*, px,
 };
 
 use super::media::Media;
@@ -15,7 +16,9 @@ use crate::theme::Palette;
 
 const SHOWN_READERS: usize = 3;
 const NAMED_READERS: usize = 12;
-const TYPING_FADE: Duration = Duration::from_millis(160);
+const TYPING_FADE: Duration = Duration::from_millis(180);
+const TYPING_PULSE: Duration = Duration::from_millis(1200);
+const TYPING_HEIGHT: Pixels = px(28.);
 
 #[derive(Default)]
 pub(super) struct Typing {
@@ -25,7 +28,7 @@ pub(super) struct Typing {
 
 impl AppShell {
     pub(super) fn show_typing(&mut self, names: &[SharedString]) {
-        // The last label stays while the line fades out.
+        // The last label stays while the line closes.
         self.typing.shown = !names.is_empty();
         self.typing.label = match names {
             [] => return,
@@ -48,29 +51,60 @@ impl AppShell {
         self.typing = Typing::default();
     }
 
-    /// Floats over the foot of the timeline, so it takes no room of its own.
     pub(super) fn render_typing(&self, palette: &Palette) -> Option<impl IntoElement + use<>> {
         if self.typing.label.is_empty() {
             return None;
         }
         let shown = self.typing.shown;
-        let line = div()
-            .absolute()
-            .left(px(14.))
-            .bottom(px(-2.))
-            .px_1p5()
-            .rounded(px(6.))
-            .bg(palette.surface)
-            .text_size(px(11.))
-            .line_height(px(14.))
-            .text_color(palette.text_muted)
-            .child(self.typing.label.clone())
-            .with_animation(
-                if shown { "typing-in" } else { "typing-out" },
-                Animation::new(TYPING_FADE),
-                move |this, delta| this.opacity(if shown { delta } else { 1. - delta }),
+        let dots = (0..3usize).map(|index| {
+            div()
+                .size(px(5.))
+                .rounded_full()
+                .bg(palette.text_muted)
+                .with_animation(
+                    ("typing-dot", index),
+                    Animation::new(TYPING_PULSE).repeat(),
+                    move |this, delta| {
+                        let phase = (delta + 1. - index as f32 * 0.18).fract();
+                        let level = (phase * std::f32::consts::TAU).sin().max(0.);
+                        this.opacity(0.3 + 0.7 * level)
+                    },
+                )
+        });
+        let line = h_flex()
+            .gap_2()
+            .h(TYPING_HEIGHT)
+            .pl_3()
+            .child(
+                h_flex()
+                    .gap(px(3.))
+                    .h(px(22.))
+                    .px_2()
+                    .rounded_full()
+                    .bg(palette.control)
+                    .children(dots),
+            )
+            .child(
+                div()
+                    .text_size(px(11.5))
+                    .text_color(palette.text_muted)
+                    .child(self.typing.label.clone()),
             );
-        Some(div().relative().flex_shrink_0().h_0().child(line))
+        Some(
+            div()
+                .id("typing")
+                .flex_shrink_0()
+                .overflow_hidden()
+                .child(line)
+                .with_animation(
+                    if shown { "typing-in" } else { "typing-out" },
+                    Animation::new(TYPING_FADE).with_easing(ease_out_quint()),
+                    move |this, delta| {
+                        let level = if shown { delta } else { 1. - delta };
+                        this.h(TYPING_HEIGHT * level).opacity(level)
+                    },
+                ),
+        )
     }
 }
 
@@ -85,54 +119,44 @@ pub(super) fn unread_index(old: &[Row], new: &[Row]) -> Option<usize> {
 
 pub(super) fn unread_divider(palette: &Palette) -> Div {
     let accent = palette.accent;
+    let line = move || div().flex_1().h_px().bg(accent.opacity(0.35));
     h_flex()
-        .gap_2()
-        .px_5()
+        .gap_2p5()
         .pt_3()
         .pb_1()
-        .child(div().flex_1().h_px().bg(accent.opacity(0.55)))
+        .child(line())
         .child(
             div()
-                .text_size(px(11.))
-                .font_weight(FontWeight::MEDIUM)
+                .text_size(px(11.5))
+                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(accent)
-                .child("New messages"),
+                .child("New"),
         )
+        .child(line())
 }
 
-// An underlay, so the row keeps its own hover colour.
-pub(super) fn mention(palette: &Palette) -> Div {
-    let accent = palette.accent;
-    div()
-        .absolute()
-        .inset_0()
-        .bg(accent.opacity(0.09))
-        .child(div().h_full().w(px(3.)).bg(accent))
-}
-
-pub(super) fn receipts(readers: &[Member], media: &Media, palette: &Palette) -> Div {
+pub(super) fn receipts(readers: &[Member], media: &Media, palette: &Palette) -> impl IntoElement {
     let more = readers.len().saturating_sub(SHOWN_READERS);
     let names = reader_names(readers);
-    h_flex().justify_end().pt_0p5().child(
-        h_flex()
-            .id("readers")
-            .gap_0p5()
-            .tooltip(move |window, cx| Tooltip::new(names.clone()).build(window, cx))
-            .children(
-                readers.iter().take(SHOWN_READERS).map(|reader| {
-                    media.avatar(reader.avatar.as_ref(), &reader.name, px(14.), true)
-                }),
+    h_flex()
+        .id("readers")
+        .gap_0p5()
+        .tooltip(move |window, cx| Tooltip::new(names.clone()).build(window, cx))
+        .children(
+            readers
+                .iter()
+                .take(SHOWN_READERS)
+                .map(|reader| media.avatar(reader.avatar.as_ref(), &reader.name, px(16.), true)),
+        )
+        .when(more > 0, |this| {
+            this.child(
+                div()
+                    .pl_0p5()
+                    .text_size(px(10.))
+                    .text_color(palette.text_faint)
+                    .child(format!("+{more}")),
             )
-            .when(more > 0, |this| {
-                this.child(
-                    div()
-                        .pl_0p5()
-                        .text_size(px(10.))
-                        .text_color(palette.text_faint)
-                        .child(format!("+{more}")),
-                )
-            }),
-    )
+        })
 }
 
 fn reader_names(readers: &[Member]) -> SharedString {

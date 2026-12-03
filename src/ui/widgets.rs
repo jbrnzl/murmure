@@ -2,8 +2,9 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
-    Action, AnyView, App, BoxShadow, Div, ElementId, Hsla, MouseButton, Pixels, Stateful, Window,
-    black, div, hsla, linear_color_stop, linear_gradient, prelude::*, px, transparent_black, white,
+    Action, AnyView, App, BoxShadow, Div, ElementId, FontWeight, Hsla, MouseButton, Pixels,
+    SharedString, Stateful, Window, black, div, hsla, linear_color_stop, linear_gradient,
+    prelude::*, px, transparent_black, white,
 };
 
 use crate::theme::Palette;
@@ -67,18 +68,86 @@ pub fn raised(this: Stateful<Div>, on: bool, palette: &Palette) -> Stateful<Div>
     }
 }
 
-pub fn sidebar_row(id: impl Into<ElementId>, selected: bool, palette: &Palette) -> Stateful<Div> {
+pub fn list_row(id: impl Into<ElementId>, selected: bool, palette: &Palette) -> Stateful<Div> {
     let hover = palette.hover;
     let row = div()
         .id(id)
         .flex()
         .flex_shrink_0()
         .items_center()
-        .gap_2()
-        .h(px(30.))
-        .px_2()
-        .rounded(px(7.));
+        .gap_2p5()
+        .h(px(56.))
+        .pl_2()
+        .pr_2p5()
+        .rounded(px(12.));
     raised(row, selected, palette).when(!selected, |this| this.hover(|style| style.bg(hover)))
+}
+
+pub fn list_row_text(
+    name: SharedString,
+    time: SharedString,
+    strong: bool,
+    detail: Div,
+    palette: &Palette,
+) -> Div {
+    let weight = if strong {
+        FontWeight::SEMIBOLD
+    } else {
+        FontWeight::MEDIUM
+    };
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .gap(px(1.))
+        .child(
+            div()
+                .flex()
+                .items_baseline()
+                .gap_1p5()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(13.5))
+                        .line_height(px(18.))
+                        .font_weight(weight)
+                        .child(name),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(px(11.5))
+                        .text_color(palette.text_faint)
+                        .child(time),
+                ),
+        )
+        .child(
+            detail
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .h(px(17.))
+                .text_size(px(12.5))
+                .line_height(px(17.)),
+        )
+}
+
+pub fn tag(label: &'static str, palette: &Palette) -> Div {
+    div()
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .h(px(18.))
+        .px(px(7.))
+        .rounded_full()
+        .bg(palette.accent.opacity(0.12))
+        .text_size(px(11.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(palette.accent)
+        .child(label)
 }
 
 fn hue(name: &str) -> u32 {
@@ -119,6 +188,6 @@ pub fn avatar(name: &str, size: Pixels, round: bool) -> Div {
         ))
         .text_color(white())
         .text_size(size * 0.46)
-        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+        .font_weight(FontWeight::SEMIBOLD)
         .child(initial)
 }

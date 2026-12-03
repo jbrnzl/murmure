@@ -16,7 +16,7 @@ use super::emoji::{self, EmojiPicked, EmojiPicker};
 use super::message::{Compose, MessageAction};
 use super::shell::AppShell;
 use crate::matrix::{Mention, MessageId, Outgoing};
-use crate::model::{Member, Quote};
+use crate::model::{Member, Quote, excerpt};
 use crate::theme::Palette;
 
 const SUGGESTED: usize = 8;
@@ -256,8 +256,14 @@ impl AppShell {
         }
     }
 
-    pub(super) fn has_draft(&self, room_id: &SharedString) -> bool {
-        self.drafts.contains_key(room_id)
+    pub(super) fn draft_preview(&self, room_id: &SharedString) -> Option<SharedString> {
+        let draft = self.drafts.get(room_id)?;
+        let text = excerpt(draft.content.text());
+        Some(if text.is_empty() {
+            "Reply".into()
+        } else {
+            text
+        })
     }
 
     // Runs before the conversation closes; an edit in progress is dropped by `drop_compose`.

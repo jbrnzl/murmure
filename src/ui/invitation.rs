@@ -7,7 +7,7 @@ use gpui_kit::component::{Disableable as _, h_flex, v_flex};
 use gpui_kit::{Context, Div, ElementId, FontWeight, SharedString, Stateful, div, prelude::*, px};
 
 use super::shell::AppShell;
-use super::widgets::{avatar, sidebar_row};
+use super::widgets::{avatar, list_row, list_row_text, tag};
 use crate::matrix::Command;
 use crate::model::Invitation;
 use crate::theme::{HEADER_HEIGHT, Palette};
@@ -73,38 +73,7 @@ impl AppShell {
         cx.notify();
     }
 
-    pub(super) fn render_invitations(
-        &self,
-        palette: &Palette,
-        cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement + use<>> {
-        if self.invites.list.is_empty() {
-            return None;
-        }
-        let rows: Vec<_> = self
-            .invites
-            .list
-            .iter()
-            .map(|invitation| self.render_invitation_row(invitation, palette, cx))
-            .collect();
-
-        Some(
-            v_flex()
-                .pt_2()
-                .gap_1p5()
-                .child(
-                    div()
-                        .px_2()
-                        .text_size(px(11.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(palette.text_muted)
-                        .child("Invitations"),
-                )
-                .children(rows),
-        )
-    }
-
-    fn render_invitation_row(
+    pub(super) fn render_invitation_row(
         &self,
         invitation: &Invitation,
         palette: &Palette,
@@ -114,24 +83,35 @@ impl AppShell {
         let answering = self.invites.answering.contains_key(&invitation.id);
         let room_id = invitation.id.clone();
         let id = SharedString::from(format!("invitation-{}", invitation.id));
-
-        let row = sidebar_row(ElementId::from(id), selected, palette)
-            .when(answering, |this| this.opacity(0.5))
-            .on_click(
-                cx.listener(move |this, _, _, cx| this.select_invitation(room_id.clone(), cx)),
-            )
-            .child(avatar(&invitation.name, px(18.), invitation.direct))
+        let inviter = if invitation.inviter_name.is_empty() {
+            "Invitation".to_owned()
+        } else {
+            format!("{} invited you", invitation.inviter_name)
+        };
+        let detail = div()
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .when(selected, |this| this.font_weight(FontWeight::MEDIUM))
-                    .when(!selected, |this| {
-                        this.text_color(palette.text.opacity(0.88))
-                    })
-                    .child(invitation.name.clone()),
-            );
+                    .text_color(palette.text_muted)
+                    .child(inviter),
+            )
+            .child(tag("Invite", palette));
+
+        let row = list_row(ElementId::from(id), selected, palette)
+            .when(answering, |this| this.opacity(0.5))
+            .on_click(
+                cx.listener(move |this, _, _, cx| this.select_invitation(room_id.clone(), cx)),
+            )
+            .child(avatar(&invitation.name, px(36.), invitation.direct))
+            .child(list_row_text(
+                invitation.name.clone(),
+                "".into(),
+                true,
+                detail,
+                palette,
+            ));
         self.invitation_menu(row, invitation, cx)
     }
 

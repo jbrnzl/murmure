@@ -7,17 +7,17 @@ use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, App, BoxShadow, Context, Div, ExternalPaths,
     FontWeight, MouseButton, Pixels, SharedString, Stateful, StyleRefinement, WeakEntity, Window,
-    black, div, ease_out_quint, prelude::*, px,
+    black, div, ease_out_quint, prelude::*, px, transparent_black,
 };
 
 use super::composer::{EmojiTarget, mention_token};
 use super::files::file_chip;
 use super::media::Media;
 use super::message::{
-    Compose, MessageAction, act, action_bar, deleted, edited_mark, is_actionable, message_menu,
-    message_row, quote, reactions, rich_text,
+    Compose, HOVER_GROUP, MessageAction, act, action_bar, deleted, edited_mark, is_actionable,
+    message_menu, message_row, quote, reactions, rich_text,
 };
-use super::reading::{mention, receipts, unread_divider};
+use super::reading::{receipts, unread_divider};
 use super::shell::{AppShell, ToggleInfo};
 use super::widgets::{hint, hint_for, icon_button};
 use crate::model::{Member, Message, Room, Row};
@@ -65,6 +65,7 @@ impl AppShell {
         let media = self.media.clone();
         let loading_older = self.loading_older;
         let reacting = self.reacting.clone();
+        let direct = room.direct;
         let timeline = if rows.is_empty() {
             placeholder("No messages yet", &palette).into_any_element()
         } else {
@@ -75,6 +76,7 @@ impl AppShell {
                         row,
                         &palette,
                         loading_older,
+                        direct,
                         &shell,
                         &media,
                         reacting.as_ref(),
@@ -82,7 +84,7 @@ impl AppShell {
                     None => div().into_any_element(),
                 }
             })
-            .with_list_style(StyleRefinement::default().pt_2().pb_2())
+            .with_list_style(StyleRefinement::default().pt_2().pb_4())
             .with_row_style(StyleRefinement::default().px_0().pb_0())
             .flex_1()
             .min_h_0()
@@ -106,7 +108,6 @@ impl AppShell {
                             this.stage_paths(paths.paths().to_vec(), cx);
                         }))
                         .child(timeline)
-                        .children(self.render_typing(&palette))
                         .child(self.render_composer(&palette, cx)),
                 )
                 .when(info_open, |this| {
@@ -140,12 +141,16 @@ impl AppShell {
         } = *palette;
         let info_open = self.info_open;
 
+        let members = (!room.direct).then(|| match room.members {
+            1 => "1 member".to_owned(),
+            count => format!("{count} members"),
+        });
         let title = h_flex()
             .id("room-title")
             .gap_2()
             .h(px(30.))
-            .max_w(px(360.))
-            .pl_1p5()
+            .max_w(px(420.))
+            .pl(px(5.))
             .pr_3()
             .rounded_full()
             .bg(control)
@@ -164,9 +169,19 @@ impl AppShell {
                 div()
                     .min_w_0()
                     .truncate()
-                    .font_weight(FontWeight::MEDIUM)
+                    .text_size(px(13.5))
+                    .font_weight(FontWeight::SEMIBOLD)
                     .child(room.name.clone()),
             )
+            .when_some(members, |this, members| {
+                this.child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(px(12.5))
+                        .text_color(palette.text_muted)
+                        .child(members),
+                )
+            })
             .when(room.encrypted, |this| {
                 this.child(
                     Icon::new(IconName::Lock)
@@ -186,6 +201,7 @@ impl AppShell {
             .child(
                 h_flex().flex_1().justify_end().child(
                     icon_button("room-info", IconName::PanelRight, palette)
+                        .size(px(30.))
                         .rounded_full()
                         .bg(if info_open { selected } else { control })
                         .tooltip(hint_for("Room info", ToggleInfo))
@@ -208,77 +224,93 @@ impl AppShell {
         };
 
         let popover = self.render_composer_popover(palette, cx);
-        let frame = div().relative().px_4().pb_4().pt_1().children(popover);
+        let lane = v_flex()
+            .relative()
+            .w_full()
+            .max_w(LANE - px(24.))
+            .children(popover)
+            .children(self.render_typing(palette));
+        let capsule = v_flex()
+            .rounded(px(24.))
+            .bg(palette.card)
+            .border_1()
+            .border_color(palette.surface_border)
+            .shadow(vec![
+                BoxShadow::new(px(0.), px(4.), black().opacity(0.08)).blur_radius(px(16.)),
+            ]);
+        let frame = h_flex().flex_shrink_0().justify_center().px_4().pb_4();
         frame.child(
-            v_flex()
-                .rounded(px(22.))
-                .bg(palette.card)
-                .border_1()
-                .border_color(palette.surface_border)
-                .shadow(vec![
-                    BoxShadow::new(px(0.), px(4.), black().opacity(0.08)).blur_radius(px(16.)),
-                ])
-                .children(self.render_compose_strip(palette, cx))
-                .children(self.render_staged(palette, cx))
-                .child(
-                    h_flex()
-                        .items_end()
-                        .gap_1()
-                        .p_1p5()
-                        .child(
-                            icon_button("attach", IconName::Plus, palette)
-                                .rounded_full()
-                                .bg(control)
-                                .tooltip(hint("Attach a file"))
-                                .on_click(cx.listener(|this, _, _, cx| this.attach(cx))),
-                        )
-                        .child(
-                            self.suggest_keys(div().flex_1().min_w_0(), cx).child(
-                                Textarea::new(&self.composer)
-                                    .appearance(false)
-                                    .token(mention_token(palette))
-                                    .on_paste(move |item, _, cx| {
-                                        shell
-                                            .update(cx, |this, cx| this.paste(item, cx))
-                                            .unwrap_or(false)
-                                    }),
+            lane.child(
+                capsule
+                    .children(self.render_compose_strip(palette, cx))
+                    .children(self.render_staged(palette, cx))
+                    .child(
+                        h_flex()
+                            .items_end()
+                            .gap_1p5()
+                            .p(px(7.))
+                            .child(
+                                icon_button("attach", IconName::Plus, palette)
+                                    .size(px(32.))
+                                    .rounded_full()
+                                    .bg(control)
+                                    .tooltip(hint("Attach a file"))
+                                    .on_click(cx.listener(|this, _, _, cx| this.attach(cx))),
+                            )
+                            .child(
+                                self.suggest_keys(div().flex_1().min_w_0(), cx).child(
+                                    Textarea::new(&self.composer)
+                                        .appearance(false)
+                                        .token(mention_token(palette))
+                                        .on_paste(move |item, _, cx| {
+                                            shell
+                                                .update(cx, |this, cx| this.paste(item, cx))
+                                                .unwrap_or(false)
+                                        }),
+                                ),
+                            )
+                            .child(
+                                icon_button("emoji", IconName::FaceSlightlySmiling, palette)
+                                    .size(px(32.))
+                                    .rounded_full()
+                                    .tooltip(hint("Emoji"))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_emoji(EmojiTarget::Composer, window, cx)
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .id("send")
+                                    .flex()
+                                    .flex_shrink_0()
+                                    .items_center()
+                                    .justify_center()
+                                    .size(px(32.))
+                                    .rounded_full()
+                                    .map(|this| {
+                                        if can_send {
+                                            this.bg(ink)
+                                                .text_color(palette.on_ink)
+                                                .hover(|style| style.bg(ink.opacity(0.85)))
+                                        } else {
+                                            this.bg(control).text_color(palette.text_faint)
+                                        }
+                                    })
+                                    .tooltip(hint(send_hint))
+                                    .on_click(
+                                        cx.listener(|this, _, window, cx| this.send(window, cx)),
+                                    )
+                                    .child(Icon::new(send_icon).size_4()),
                             ),
-                        )
-                        .child(
-                            icon_button("emoji", IconName::FaceSlightlySmiling, palette)
-                                .rounded_full()
-                                .tooltip(hint("Emoji"))
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.open_emoji(EmojiTarget::Composer, window, cx)
-                                })),
-                        )
-                        .child(
-                            div()
-                                .id("send")
-                                .flex()
-                                .flex_shrink_0()
-                                .items_center()
-                                .justify_center()
-                                .size(px(28.))
-                                .rounded_full()
-                                .map(|this| {
-                                    if can_send {
-                                        this.bg(ink)
-                                            .text_color(palette.on_ink)
-                                            .hover(|style| style.bg(ink.opacity(0.85)))
-                                    } else {
-                                        this.bg(control).text_color(palette.text_faint)
-                                    }
-                                })
-                                .tooltip(hint(send_hint))
-                                .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
-                                .child(Icon::new(send_icon).size_4()),
-                        ),
-                ),
+                    ),
+            ),
         )
     }
 }
 
+const LANE: Pixels = px(724.);
+const BUBBLE_MAX: Pixels = px(480.);
+const AVATAR_SLOT: Pixels = px(36.);
 const SHOWN_MEMBERS: usize = 200;
 const INFO_WIDTH: Pixels = px(264.);
 
@@ -449,10 +481,18 @@ fn placeholder(text: &'static str, palette: &Palette) -> impl IntoElement + use<
         .child(text)
 }
 
+fn lane(content: impl IntoElement) -> Div {
+    h_flex()
+        .justify_center()
+        .px_3()
+        .child(div().w_full().max_w(LANE).px_3().child(content))
+}
+
 fn render_row(
     row: &Row,
     palette: &Palette,
     loading_older: bool,
+    direct: bool,
     shell: &WeakEntity<AppShell>,
     media: &Media,
     reacting: Option<&SharedString>,
@@ -469,7 +509,7 @@ fn render_row(
                         .id("load-older")
                         .px_3()
                         .py_1()
-                        .rounded(px(10.))
+                        .rounded_full()
                         .text_size(px(12.))
                         .text_color(palette.text_muted)
                         .hover(|style| style.bg(hover))
@@ -485,150 +525,269 @@ fn render_row(
                 .into_any_element()
         }
         Row::Day { label, .. } => h_flex()
-            .gap_3()
-            .px_5()
+            .justify_center()
             .pt_4()
             .pb_1()
-            .child(div().flex_1().h_px().bg(palette.separator))
             .child(
-                div()
-                    .text_size(px(11.))
+                h_flex()
+                    .h(px(22.))
+                    .px_2p5()
+                    .rounded_full()
+                    .bg(palette.hover)
+                    .text_size(px(11.5))
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(palette.text_faint)
+                    .text_color(palette.text_muted)
                     .child(label.clone()),
             )
-            .child(div().flex_1().h_px().bg(palette.separator))
             .into_any_element(),
-        Row::Unread => unread_divider(palette).into_any_element(),
+        Row::Unread => lane(unread_divider(palette)).into_any_element(),
         Row::Message {
             key,
             message,
             leads_group,
-            ..
+            ends_group,
         } => {
-            let row = render_message(key, message, *leads_group, palette, media, shell);
-            if !is_actionable(message) {
-                return row.into_any_element();
+            let shape = Shape {
+                leads_group: *leads_group,
+                ends_group: *ends_group,
+                direct,
+                reacting: reacting == Some(key),
+            };
+            let row = render_message(key, message, shape, palette, media, shell);
+            if is_actionable(message) {
+                message_menu(row, key, message, shell).into_any_element()
+            } else {
+                row.into_any_element()
             }
-            let reacting = reacting == Some(key);
-            let row = row.child(action_bar(
-                key,
-                message,
-                *leads_group,
-                reacting,
-                palette,
-                shell,
-            ));
-            message_menu(row, key, message, shell).into_any_element()
         }
     }
+}
+
+#[derive(Clone, Copy)]
+struct Shape {
+    leads_group: bool,
+    ends_group: bool,
+    direct: bool,
+    reacting: bool,
+}
+
+fn bubble(message: &Message, palette: &Palette) -> Div {
+    let accent = palette.accent;
+    let plain = message.notice || message.redacted;
+    div()
+        .min_w_0()
+        .max_w(BUBBLE_MAX)
+        .px(px(12.))
+        .py(px(7.))
+        .rounded(px(18.))
+        .border_1()
+        .text_size(px(14.5))
+        .line_height(px(21.))
+        .map(|this| {
+            if plain {
+                this.border_color(palette.separator)
+                    .text_color(palette.text_muted)
+            } else if message.highlight {
+                this.bg(accent.opacity(0.09))
+                    .border_color(accent.opacity(0.45))
+            } else if message.own {
+                this.bg(palette.ink)
+                    .border_color(transparent_black())
+                    .text_color(palette.on_ink)
+            } else {
+                this.bg(palette.control).border_color(transparent_black())
+            }
+        })
+}
+
+fn message_content(
+    key: &SharedString,
+    message: &Message,
+    palette: &Palette,
+    media: &Media,
+    shell: &WeakEntity<AppShell>,
+) -> Div {
+    let preview = message.preview.as_ref().and_then(|preview| {
+        let captioned = preview.captioned;
+        Some((media.preview(preview, palette)?, captioned))
+    });
+    let soft = if message.own && !message.highlight {
+        palette.on_ink.opacity(0.6)
+    } else {
+        palette.text_muted
+    };
+    let reply = message.reply.as_ref();
+    let column = v_flex()
+        .min_w_0()
+        .gap_0p5()
+        .when(message.own, |this| this.items_end())
+        .when(!message.own, |this| this.items_start());
+
+    if message.redacted {
+        return column.child(bubble(message, palette).child(deleted(palette)));
+    }
+    if let Some((preview, captioned)) = preview {
+        return column
+            .children(reply.map(|reply| quote(reply, palette.text_muted).px_1()))
+            .child(
+                div()
+                    .id("preview")
+                    .cursor_pointer()
+                    .on_click(act(shell, key, MessageAction::View))
+                    .child(preview),
+            )
+            .when(captioned, |this| {
+                this.child(bubble(message, palette).child(message.body.clone()))
+            });
+    }
+    if message.file {
+        return column
+            .children(reply.map(|reply| quote(reply, palette.text_muted).px_1()))
+            .child(file_chip(key, message, palette, shell));
+    }
+    let text = bubble(message, palette)
+        .when(message.notice, |this| this.italic())
+        .children(reply.map(|reply| quote(reply, soft).pb_0p5()));
+    column.child(if let Some(html) = &message.html {
+        text.child(rich_text(html))
+            .when(message.edited, |this| this.child(edited_mark(soft)))
+    } else if message.edited {
+        text.child(
+            h_flex()
+                .flex_wrap()
+                .items_baseline()
+                .gap_x_1p5()
+                .child(div().min_w_0().child(message.body.clone()))
+                .child(edited_mark(soft)),
+        )
+    } else {
+        text.child(message.body.clone())
+    })
 }
 
 fn render_message(
     key: &SharedString,
     message: &Message,
-    leads_group: bool,
+    shape: Shape,
     palette: &Palette,
     media: &Media,
     shell: &WeakEntity<AppShell>,
 ) -> Stateful<Div> {
-    let hover = palette.hover;
-    let preview = message.preview.as_ref().and_then(|preview| {
-        let captioned = preview.captioned;
-        Some((media.preview(preview, palette)?, captioned))
-    });
-    let body = div()
+    let Shape {
+        leads_group,
+        ends_group,
+        direct,
+        reacting,
+    } = shape;
+    let own = message.own;
+    let named = leads_group && !own && !direct;
+    let stamped = ends_group && (own || direct);
+    let inset = if own || direct { px(0.) } else { AVATAR_SLOT };
+
+    let content = message_content(key, message, palette, media, shell)
+        .when(message.pending, |this| this.opacity(0.55));
+    let line = h_flex()
         .min_w_0()
-        .line_height(px(20.))
-        .when(message.notice, |this| {
-            this.italic().text_color(palette.text_muted)
+        .gap_1p5()
+        .when(own, |this| this.flex_row_reverse())
+        .child(content)
+        .when(is_actionable(message), |this| {
+            this.child(action_bar(key, message, reacting, palette, shell))
         })
-        .when(message.pending, |this| this.opacity(0.55))
-        .map(|this| {
-            if message.redacted {
-                this.child(deleted(palette))
-            } else if let Some((preview, captioned)) = preview {
-                this.flex()
-                    .flex_col()
-                    .items_start()
+        .when(!named && !stamped, |this| {
+            this.child(
+                div()
+                    .flex_shrink_0()
+                    .invisible()
+                    .group_hover(HOVER_GROUP, |style| style.visible())
+                    .text_size(px(11.))
+                    .text_color(palette.text_faint)
+                    .child(message.time.clone()),
+            )
+        });
+    let line = if own || direct {
+        line
+    } else {
+        h_flex()
+            .min_w_0()
+            .items_end()
+            .gap_2()
+            .child(div().flex_shrink_0().w(px(28.)).when(ends_group, |this| {
+                this.child(media.avatar(
+                    message.sender_avatar.as_ref(),
+                    &message.sender,
+                    px(28.),
+                    true,
+                ))
+            }))
+            .child(line)
+    };
+
+    let stamp = stamped.then(|| {
+        if message.pending {
+            "Sending…"
+        } else {
+            message.time.as_ref()
+        }
+    });
+    let seen = own && !message.readers.is_empty();
+    let label = match (stamp, seen) {
+        (Some(stamp), true) => Some(format!("{stamp} · Seen")),
+        (Some(stamp), false) => Some(stamp.to_owned()),
+        (None, true) => Some("Seen".to_owned()),
+        (None, false) => None,
+    };
+    let footer = (label.is_some() || !message.readers.is_empty()).then(|| {
+        h_flex()
+            .gap_1p5()
+            .pt(px(3.))
+            .pl(inset + px(4.))
+            .pr_1()
+            .children(label.map(|label| {
+                div()
+                    .text_size(px(11.5))
+                    .text_color(palette.text_faint)
+                    .child(label)
+            }))
+            .when(!message.readers.is_empty(), |this| {
+                this.child(receipts(&message.readers, media, palette))
+            })
+    });
+
+    let column = v_flex()
+        .w_full()
+        .min_w_0()
+        .when(own, |this| this.items_end())
+        .when(!own, |this| this.items_start())
+        .when(named, |this| {
+            this.child(
+                h_flex()
+                    .items_baseline()
+                    .gap_1p5()
+                    .pl(inset + px(13.))
+                    .pb_0p5()
                     .child(
                         div()
-                            .id("preview")
-                            .cursor_pointer()
-                            .on_click(act(shell, key, MessageAction::View))
-                            .child(preview),
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(palette.text_muted)
+                            .child(message.sender.clone()),
                     )
-                    .when(captioned, |this| this.child(message.body.clone()))
-            } else if message.file {
-                this.flex().child(file_chip(key, message, palette, shell))
-            } else if let Some(html) = &message.html {
-                this.child(rich_text(html))
-                    .when(message.edited, |this| this.child(edited_mark(palette)))
-            } else if message.edited {
-                this.flex()
-                    .flex_wrap()
-                    .items_baseline()
-                    .gap_x_1p5()
-                    .child(div().min_w_0().child(message.body.clone()))
-                    .child(edited_mark(palette))
-            } else {
-                this.child(message.body.clone())
-            }
-        });
-    let body = v_flex()
-        .min_w_0()
-        .children(message.reply.as_ref().map(|reply| quote(reply, palette)))
-        .child(body)
-        .when(!message.reactions.is_empty(), |this| {
-            this.child(reactions(key, message, palette, shell))
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .text_color(palette.text_faint)
+                            .child(message.time.clone()),
+                    ),
+            )
         })
-        .when(!message.readers.is_empty(), |this| {
-            this.child(receipts(&message.readers, media, palette))
-        });
+        .child(line)
+        .when(!message.reactions.is_empty(), |this| {
+            this.child(reactions(key, message, palette, shell).pl(inset))
+        })
+        .children(footer);
 
     message_row(key)
-        .flex()
-        .items_start()
-        .gap_3()
-        .px_5()
-        .hover(|style| style.bg(hover))
-        .when(message.highlight, |this| this.child(mention(palette)))
-        .map(|this| {
-            if leads_group {
-                this.pt_2()
-                    .pb_0p5()
-                    .child(div().pt_0p5().child(media.avatar(
-                        message.sender_avatar.as_ref(),
-                        &message.sender,
-                        px(30.),
-                        true,
-                    )))
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                h_flex()
-                                    .items_baseline()
-                                    .gap_2()
-                                    .child(
-                                        div()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .child(message.sender.clone()),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(11.))
-                                            .text_color(palette.text_faint)
-                                            .child(message.time.clone()),
-                                    ),
-                            )
-                            .child(body),
-                    )
-            } else {
-                this.py_0p5()
-                    .child(div().w(px(30.)).flex_shrink_0())
-                    .child(div().flex_1().min_w_0().child(body))
-            }
-        })
+        .pt(if leads_group { px(10.) } else { px(3.) })
+        .child(lane(column))
 }

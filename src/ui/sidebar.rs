@@ -1,20 +1,56 @@
 use std::time::Duration;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::menu::{ContextMenu, ContextMenuExt, PopupMenuItem};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::menu::{ContextMenu, ContextMenuExt, DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, InteractiveElementExt as _, h_flex, v_flex};
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, Context, Div, ElementId, Empty, FontWeight,
+    Anchor, Animation, AnimationExt as _, AnyElement, Context, Div, ElementId, Empty, FontWeight,
     SharedString, Stateful, Window, div, ease_out_quint, prelude::*, px,
 };
 
-use super::shell::{AppShell, RoomAction, ToggleSidebar};
-use super::widgets::{hint, hint_for, icon_button, raised, shortcut, sidebar_row, tint};
-use crate::model::{Room, Section, Space, Trust};
+use super::shell::{AppShell, NewConversation, RoomAction, ToggleSidebar};
+use super::widgets::{hint_for, icon_button, list_row, list_row_text, raised, shortcut};
+use crate::model::{Room, Space, Trust};
 use crate::theme::{HEADER_HEIGHT, Palette, SIDEBAR_DEFAULT_WIDTH};
 
 pub(super) struct ResizeSidebar;
+
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(super) enum Filter {
+    #[default]
+    All,
+    Unread,
+    People,
+    Rooms,
+}
+
+impl Filter {
+    const EVERY: [Filter; 4] = [Filter::All, Filter::Unread, Filter::People, Filter::Rooms];
+
+    fn label(self) -> &'static str {
+        match self {
+            Filter::All => "All",
+            Filter::Unread => "Unread",
+            Filter::People => "People",
+            Filter::Rooms => "Rooms",
+        }
+    }
+
+    fn shows(self, direct: bool, unread: bool) -> bool {
+        match self {
+            Filter::All => true,
+            Filter::Unread => unread,
+            Filter::People => direct,
+            Filter::Rooms => !direct,
+        }
+    }
+}
+
+fn is_unread(room: &Room) -> bool {
+    room.unread > 0 || room.highlight
+}
 
 impl AppShell {
     pub(super) fn render_sidebar(
@@ -24,22 +60,29 @@ impl AppShell {
     ) -> AnyElement {
         let palette = Palette::of(cx);
         let width = px(self.prefs.sidebar_width);
-        let favourites: Vec<_> = self
+        let filter = self.filter;
+        let invitations: Vec<_> = self
+            .invites
+            .list
+            .iter()
+            .filter(|invitation| filter.shows(invitation.direct, true))
+            .map(|invitation| self.render_invitation_row(invitation, &palette, cx))
+            .collect();
+        let rooms: Vec<_> = self
             .rooms
             .iter()
-            .filter(|room| room.section == Section::Favourites)
-            .map(|room| self.render_favourite(room, &palette, cx))
-            .collect();
-        let sections: Vec<_> = Section::LISTED
-            .into_iter()
-            .filter(|section| {
-                self.rooms
-                    .iter()
-                    .any(|room| room.section == *section && self.in_space(room))
+            .filter(|room| {
+                // The open conversation stays listed once it is read.
+                let unread = is_unread(room) || self.selected.as_ref() == Some(&room.id);
+                self.in_space(room) && filter.shows(room.direct, unread)
             })
-            .map(|section| self.render_section(section, &palette, cx))
+            .map(|room| self.render_room(room, &palette, cx))
             .collect();
-        let empty_space = sections.is_empty() && self.space().is_some();
+        let empty = (invitations.is_empty() && rooms.is_empty()).then(|| match filter {
+            Filter::Unread => "Nothing unread.",
+            _ if self.space().is_some() => "No conversation in this space.",
+            _ => "No conversation yet.",
+        });
 
         let sidebar = v_flex()
             .w(width)
@@ -51,80 +94,52 @@ impl AppShell {
                     .h(HEADER_HEIGHT),
             )
             .child(self.render_search(&palette, cx))
+            .child(self.render_filters(&palette, cx))
             .child(
                 v_flex()
                     .id("room-list")
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .px_1p5()
-                    .py_2()
-                    .gap_1p5()
-                    .child(self.render_account(&palette, cx))
+                    .px_2()
+                    .pb_2()
+                    .gap_0p5()
                     .when(self.trust == Trust::Unverified, |this| {
                         this.child(
-                            sidebar_row("verify-session", false, &palette)
+                            h_flex()
+                                .id("verify-session")
+                                .flex_shrink_0()
+                                .gap_2()
+                                .h(px(36.))
+                                .px_2p5()
+                                .mb_1()
+                                .rounded(px(12.))
                                 .bg(palette.control)
+                                .hover(|style| style.bg(palette.selected))
                                 .on_click(
                                     cx.listener(|this, _, window, cx| this.open_verify(window, cx)),
                                 )
                                 .child(
-                                    div()
-                                        .flex()
-                                        .justify_center()
-                                        .w(px(18.))
-                                        .text_color(palette.danger)
-                                        .child(Icon::new(IconName::ShieldAlert).size_3p5()),
+                                    Icon::new(IconName::ShieldAlert)
+                                        .size_3p5()
+                                        .text_color(palette.danger),
                                 )
                                 .child("Verify this session"),
                         )
                     })
-                    .children(self.render_invitations(&palette, cx))
-                    .when(!favourites.is_empty(), |this| {
-                        this.child(
-                            div()
-                                .grid()
-                                .grid_cols(4)
-                                .gap_1p5()
-                                .px_0p5()
-                                .children(favourites),
-                        )
-                    })
-                    .when(empty_space, |this| {
+                    .children(invitations)
+                    .children(rooms)
+                    .when_some(empty, |this, empty| {
                         this.child(
                             div()
                                 .px_2()
-                                .pt_2()
+                                .pt_3()
                                 .text_color(palette.text_faint)
-                                .child("No conversation in this space."),
+                                .child(empty),
                         )
-                    })
-                    .children(sections)
-                    .child(
-                        sidebar_row("new-chat", false, &palette)
-                            .text_color(palette.text_muted)
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.open_layer("@", window, cx)),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .justify_center()
-                                    .w(px(18.))
-                                    .child(Icon::new(IconName::Plus).size_3p5()),
-                            )
-                            .child(div().flex_1().child("New conversation"))
-                            .child(
-                                div()
-                                    .text_size(px(11.))
-                                    .text_color(palette.text_faint)
-                                    .child(shortcut("N")),
-                            ),
-                    ),
+                    }),
             )
-            .when(!self.spaces.is_empty(), |this| {
-                this.child(self.render_spaces(&palette, cx))
-            });
+            .child(self.render_footer(&palette, cx));
 
         if !self.sidebar_toggled {
             return sidebar.into_any_element();
@@ -189,8 +204,8 @@ impl AppShell {
     ) -> ContextMenu<Stateful<Div>> {
         let shell = cx.weak_entity();
         let room_id = room.id.clone();
-        let favourite = room.section == Section::Favourites;
-        let unread = room.unread > 0 || room.highlight;
+        let favourite = room.favourite;
+        let unread = is_unread(room);
         element.context_menu(move |menu, _, _| {
             let item = |label: &'static str, icon: IconName, action: RoomAction| {
                 let (shell, room_id) = (shell.clone(), room_id.clone());
@@ -228,161 +243,200 @@ impl AppShell {
         })
     }
 
-    fn render_favourite(
+    fn render_search(&self, palette: &Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let Palette {
+            control, selected, ..
+        } = *palette;
+        h_flex()
+            .flex_shrink_0()
+            .gap_1p5()
+            .px_2()
+            .child(
+                h_flex()
+                    .id("search")
+                    .flex_1()
+                    .h(px(32.))
+                    .px_2p5()
+                    .gap_2()
+                    .rounded(px(10.))
+                    .bg(control)
+                    .hover(|style| style.bg(selected))
+                    .text_color(palette.text_muted)
+                    .on_click(cx.listener(|this, _, window, cx| this.open_layer("", window, cx)))
+                    .child(Icon::new(IconName::Search).size_3p5())
+                    .child(div().flex_1().text_size(px(13.5)).child("Search"))
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .text_color(palette.text_faint)
+                            .child(shortcut("K")),
+                    ),
+            )
+            .child(
+                icon_button("new-chat", IconName::SquarePen, palette)
+                    .size(px(32.))
+                    .rounded(px(10.))
+                    .bg(control)
+                    .tooltip(hint_for("New conversation", NewConversation))
+                    .on_click(cx.listener(|this, _, window, cx| this.open_layer("@", window, cx))),
+            )
+    }
+
+    fn render_filters(
+        &self,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let Palette {
+            control, selected, ..
+        } = *palette;
+        let unread = self.invites.list.len()
+            + self
+                .rooms
+                .iter()
+                .filter(|room| self.in_space(room) && is_unread(room))
+                .count();
+        h_flex()
+            .flex_shrink_0()
+            .gap(px(5.))
+            .px_2()
+            .pt_2()
+            .pb_1p5()
+            .children(Filter::EVERY.into_iter().map(|filter| {
+                let active = self.filter == filter;
+                h_flex()
+                    .id(filter.label())
+                    .flex_shrink_0()
+                    .gap(px(5.))
+                    .h(px(26.))
+                    .px(px(11.))
+                    .rounded_full()
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .map(|this| {
+                        if active {
+                            this.bg(palette.ink).text_color(palette.on_ink)
+                        } else {
+                            this.bg(control).hover(|style| style.bg(selected))
+                        }
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.filter = filter;
+                        cx.notify();
+                    }))
+                    .child(filter.label())
+                    .when(filter == Filter::Unread && unread > 0, |this| {
+                        this.child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .when(!active, |this| this.text_color(palette.accent))
+                                .child(unread.to_string()),
+                        )
+                    })
+            }))
+    }
+
+    fn render_room(
         &self,
         room: &Room,
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let Palette {
-            control,
-            selected: pressed,
-            ..
-        } = *palette;
         let selected = self.selected.as_ref() == Some(&room.id);
-        let unread = room.unread > 0 || room.highlight;
+        let unread = is_unread(room);
         let room_id = room.id.clone();
-        let name = room.name.clone();
-        let tile = div()
-            .id(ElementId::from(SharedString::from(format!(
-                "favourite-{}",
-                room.id
-            ))))
-            .relative()
-            .flex()
-            .items_center()
-            .justify_center()
-            .h(px(44.))
-            .rounded(px(9.));
-
-        let tile = raised(tile, selected, palette)
-            .when(!selected, |this| {
-                this.bg(control).hover(|style| style.bg(pressed))
-            })
-            .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
-            .on_click(cx.listener(move |this, _, _, cx| this.select_room(room_id.clone(), cx)))
-            .child(
-                self.media
-                    .avatar(room.avatar.as_ref(), &room.name, px(22.), room.direct),
-            )
-            .when(unread, |this| {
-                this.child(
-                    div()
-                        .absolute()
-                        .top(px(6.))
-                        .right(px(6.))
-                        .size(px(7.))
-                        .rounded_full()
-                        .bg(palette.accent),
-                )
-            })
-            .when(self.has_draft(&room.id), |this| {
-                this.child(
-                    Icon::new(IconName::Pencil)
-                        .absolute()
-                        .bottom(px(5.))
-                        .right(px(5.))
-                        .size(px(10.))
-                        .text_color(palette.text_faint),
-                )
-            });
-        self.room_menu(tile, room, cx)
-    }
-
-    fn render_spaces(&self, palette: &Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let spaces: Vec<_> = self
-            .spaces
-            .iter()
-            .map(|space| self.space_button(Some(space), palette, cx))
-            .collect();
-        h_flex()
-            .id("spaces")
-            .flex_shrink_0()
-            .overflow_x_scroll()
-            .gap_1()
-            .px_2p5()
-            .pt_1()
-            .pb_2()
-            .child(self.space_button(None, palette, cx))
-            .children(spaces)
-    }
-
-    fn space_button(
-        &self,
-        space: Option<&Space>,
-        palette: &Palette,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let hover = palette.hover;
-        let id = space.map(|space| space.id.clone());
-        let active = self.active_space == id;
-        let name: SharedString =
-            space.map_or("All conversations".into(), |space| space.name.clone());
-        let button = div()
-            .id(ElementId::from(id.clone().unwrap_or("all-spaces".into())))
-            .relative()
-            .flex()
-            .flex_shrink_0()
-            .items_center()
-            .justify_center()
-            .w(px(30.))
-            .h(px(28.))
-            .rounded(px(8.));
-        let button = raised(button, active, palette)
-            .when(!active, |this| this.hover(|style| style.bg(hover)))
-            .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
-            .on_click(cx.listener(move |this, _, _, cx| this.select_space(id.clone(), cx)));
-
-        match space {
-            Some(space) => button
-                .when(active, |this| {
-                    this.child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .rounded(px(7.))
-                            .bg(tint(&space.name).opacity(0.3)),
-                    )
-                })
+        let line = || div().flex_1().min_w_0().truncate();
+        let preview = match self.draft_preview(&room.id) {
+            Some(draft) => h_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_1()
                 .child(
-                    self.media
-                        .avatar(space.avatar.as_ref(), &space.name, px(18.), false)
-                        .opacity(if active { 1. } else { 0.5 }),
-                ),
-            None => button
-                .text_color(if active {
+                    div()
+                        .flex_shrink_0()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(palette.draft)
+                        .child("Draft:"),
+                )
+                .child(line().text_color(palette.text_muted).child(draft)),
+            None if room.preview.is_empty() => line()
+                .text_color(palette.text_faint)
+                .child(room.subtitle.clone()),
+            None => line()
+                .text_color(if unread {
                     palette.text
                 } else {
                     palette.text_muted
                 })
-                .child(Icon::new(IconName::House).size_4()),
-        }
+                .child(room.preview.clone()),
+        };
+        let detail = div()
+            .child(preview)
+            .when(unread, |this| {
+                let count = room.unread.max(1);
+                this.child(
+                    div()
+                        .flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .justify_center()
+                        .min_w(px(18.))
+                        .h(px(18.))
+                        .px(px(5.))
+                        .rounded_full()
+                        .bg(palette.accent)
+                        .text_size(px(11.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(palette.on_accent)
+                        .child(if room.highlight {
+                            format!("@ {count}")
+                        } else {
+                            count.to_string()
+                        }),
+                )
+            })
+            .when(room.favourite, |this| {
+                this.child(
+                    Icon::new(IconName::Pin)
+                        .flex_shrink_0()
+                        .size(px(11.))
+                        .text_color(palette.text_faint),
+                )
+            });
+
+        let row = list_row(ElementId::from(room.id.clone()), selected, palette)
+            .on_click(cx.listener(move |this, _, _, cx| this.select_room(room_id.clone(), cx)))
+            .child(
+                self.media
+                    .avatar(room.avatar.as_ref(), &room.name, px(36.), room.direct),
+            )
+            .child(list_row_text(
+                room.name.clone(),
+                room.time.clone(),
+                unread || selected,
+                detail,
+                palette,
+            ));
+        self.room_menu(row, room, cx)
     }
 
-    fn render_search(&self, palette: &Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let Palette {
-            control, selected, ..
-        } = *palette;
-        div().px_1p5().child(
-            h_flex()
-                .id("search")
-                .h(px(30.))
-                .px_2()
-                .gap_2()
-                .rounded(px(8.))
-                .bg(control)
-                .hover(|style| style.bg(selected))
-                .text_color(palette.text_muted)
-                .on_click(cx.listener(|this, _, window, cx| this.open_layer("", window, cx)))
-                .child(Icon::new(IconName::Search).size_3p5())
-                .child(div().flex_1().child("Search"))
-                .child(
-                    div()
-                        .text_size(px(11.))
-                        .text_color(palette.text_faint)
-                        .child(shortcut("K")),
-                ),
-        )
+    fn render_footer(&self, palette: &Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        h_flex()
+            .flex_shrink_0()
+            .gap_1p5()
+            .px_2()
+            .pt_1()
+            .pb_2p5()
+            .child(self.render_account(palette, cx))
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .justify_end()
+                    .when(!self.spaces.is_empty(), |this| {
+                        this.child(self.render_spaces(palette, cx))
+                    }),
+            )
     }
 
     fn render_account(
@@ -399,112 +453,97 @@ impl AppShell {
             .account
             .as_ref()
             .and_then(|account| account.avatar.as_ref());
+        let shell = cx.weak_entity();
 
-        h_flex()
-            .flex_shrink_0()
-            .gap_2()
-            .h(px(30.))
-            .pl_2()
-            .child(self.media.avatar(picture, &name, px(18.), true))
+        Button::new("account")
+            .ghost()
+            .rounded(px(16.))
+            .h(px(32.))
+            .pl(px(5.))
+            .pr_2p5()
+            .bg(palette.hover)
             .child(
-                div()
-                    .flex_shrink_0()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(name),
+                h_flex()
+                    .gap_2()
+                    .child(self.media.avatar(picture, &name, px(22.), true))
+                    .child(
+                        div()
+                            .max_w(px(120.))
+                            .truncate()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(name),
+                    )
+                    .child(
+                        Icon::new(IconName::ChevronsUpDown)
+                            .size_3()
+                            .text_color(palette.text_faint),
+                    ),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(11.5))
-                    .text_color(palette.text_faint)
-                    .child(user_id),
-            )
-            .child(
-                icon_button("sign-out", IconName::LogOut, palette)
-                    .tooltip(hint("Sign out"))
-                    .on_click(cx.listener(|this, _, window, cx| this.confirm_sign_out(window, cx))),
-            )
-    }
-
-    fn render_section(
-        &self,
-        section: Section,
-        palette: &Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let rooms: Vec<_> = self
-            .rooms
-            .iter()
-            .filter(|room| room.section == section && self.in_space(room))
-            .map(|room| self.render_room(room, palette, cx))
-            .collect();
-
-        v_flex()
-            .pt_2()
-            .gap_1p5()
-            .child(
-                div()
-                    .px_2()
-                    .text_size(px(11.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(palette.text_muted)
-                    .child(section.label()),
-            )
-            .children(rooms)
-    }
-
-    fn render_room(
-        &self,
-        room: &Room,
-        palette: &Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let selected = self.selected.as_ref() == Some(&room.id);
-        let unread = room.unread > 0 || room.highlight;
-        let room_id = room.id.clone();
-
-        let row = sidebar_row(ElementId::from(room.id.clone()), selected, palette)
-            .on_click(cx.listener(move |this, _, _, cx| this.select_room(room_id.clone(), cx)))
-            .child(
-                self.media
-                    .avatar(room.avatar.as_ref(), &room.name, px(18.), room.direct),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .when(selected, |this| this.font_weight(FontWeight::MEDIUM))
-                    .when(unread, |this| this.font_weight(FontWeight::SEMIBOLD))
-                    .when(!unread && !selected, |this| {
-                        this.text_color(palette.text.opacity(0.88))
-                    })
-                    .child(room.name.clone()),
-            )
-            .when(self.has_draft(&room.id), |this| {
-                this.child(
-                    Icon::new(IconName::Pencil)
-                        .size_3()
-                        .text_color(palette.text_faint),
+            .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
+                let shell = shell.clone();
+                menu.label(user_id.clone()).separator().item(
+                    PopupMenuItem::new("Sign out…")
+                        .icon(IconName::LogOut)
+                        .danger()
+                        .on_click(move |_, window, cx| {
+                            let _ = shell.update(cx, |this, cx| this.confirm_sign_out(window, cx));
+                        }),
                 )
             })
-            .when(unread, |this| {
-                let count = div()
-                    .text_size(px(11.))
-                    .child(room.unread.max(1).to_string());
-                this.child(if room.highlight {
-                    count
-                        .px_1p5()
-                        .rounded_full()
-                        .bg(palette.accent)
-                        .text_color(palette.on_accent)
-                        .font_weight(FontWeight::SEMIBOLD)
-                } else {
-                    count.text_color(palette.text_muted)
-                })
-            });
-        self.room_menu(row, room, cx)
+    }
+
+    fn render_spaces(&self, palette: &Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let spaces: Vec<_> = self
+            .spaces
+            .iter()
+            .map(|space| self.space_button(Some(space), palette, cx))
+            .collect();
+        h_flex()
+            .id("spaces")
+            .max_w_full()
+            .overflow_x_scroll()
+            .gap_0p5()
+            .h(px(32.))
+            .px(px(3.))
+            .rounded_full()
+            .bg(palette.hover)
+            .child(self.space_button(None, palette, cx))
+            .children(spaces)
+    }
+
+    fn space_button(
+        &self,
+        space: Option<&Space>,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let id = space.map(|space| space.id.clone());
+        let active = self.active_space == id;
+        let name: SharedString =
+            space.map_or("All conversations".into(), |space| space.name.clone());
+        let button = div()
+            .id(ElementId::from(id.clone().unwrap_or("all-spaces".into())))
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .justify_center()
+            .size(px(26.))
+            .rounded_full();
+        let button = raised(button, active, palette)
+            .when(!active, |this| {
+                this.opacity(0.55).hover(|style| style.opacity(1.))
+            })
+            .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
+            .on_click(cx.listener(move |this, _, _, cx| this.select_space(id.clone(), cx)));
+
+        match space {
+            Some(space) => {
+                button.child(
+                    self.media
+                        .avatar(space.avatar.as_ref(), &space.name, px(20.), true),
+                )
+            }
+            None => button.child(Icon::new(IconName::House).size_3p5()),
+        }
     }
 }

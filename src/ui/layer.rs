@@ -11,7 +11,7 @@ use gpui_kit::{
 use super::media::Media;
 use super::shell::{AppShell, NewConversation, ToggleLayer};
 use crate::matrix::Command;
-use crate::model::{Section, Trust};
+use crate::model::Trust;
 use crate::theme::Palette;
 
 #[derive(Clone)]
@@ -236,7 +236,7 @@ impl AppShell {
             } else {
                 "Show room info"
             };
-            let favourite = self.room().map(|room| room.section == Section::Favourites);
+            let favourite = self.room().map(|room| room.favourite);
             let commands: Vec<_> = [
                 self.room().is_some().then(|| {
                     LayerRow::command(info, IconName::PanelRight, LayerAction::ToggleInfo)

@@ -1,8 +1,8 @@
 use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode, ThemeToken};
 use gpui_kit::{App, Hsla, Pixels, Window, black, px, rgb, transparent_black, white};
 
-pub const SIDEBAR_DEFAULT_WIDTH: f32 = 236.;
-pub const SIDEBAR_MIN_WIDTH: f32 = 224.;
+pub const SIDEBAR_DEFAULT_WIDTH: f32 = 300.;
+pub const SIDEBAR_MIN_WIDTH: f32 = 272.;
 pub const SIDEBAR_MAX_WIDTH: f32 = 440.;
 pub const SHEET_RADIUS: Pixels = px(14.);
 pub const HEADER_HEIGHT: Pixels = px(48.);
@@ -29,6 +29,7 @@ pub struct Palette {
     pub on_ink: Hsla,
     pub accent: Hsla,
     pub on_accent: Hsla,
+    pub draft: Hsla,
     pub danger: Hsla,
 }
 
@@ -63,6 +64,7 @@ impl Palette {
             on_ink: rgb(0x111113).into(),
             accent: rgb(0x3d8bff).into(),
             on_accent: white(),
+            draft: rgb(0xf0a070).into(),
             danger: rgb(0xff6b6b).into(),
         }
     }
@@ -89,6 +91,7 @@ impl Palette {
             on_ink: white(),
             accent: rgb(0x2b7af5).into(),
             on_accent: white(),
+            draft: rgb(0xd9743f).into(),
             danger: rgb(0xd92d2d).into(),
         }
     }
