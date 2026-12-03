@@ -138,6 +138,7 @@ impl AppShell {
         if self.account.is_none() {
             return;
         }
+        self.close_popups(window, cx);
         self.command.update(cx, |state, cx| {
             state.set_query(query, window, cx);
             state.focus(window, cx);

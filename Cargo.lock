@@ -5558,6 +5558,7 @@ dependencies = [
  "anyhow",
  "block2 0.6.2",
  "dirs 7.0.0",
+ "emojis",
  "futures-util",
  "gpui-kit",
  "image",

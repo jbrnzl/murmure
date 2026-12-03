@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -13,6 +13,8 @@ use gpui_kit::{
     Subscription, Task, Window, WindowControlArea, actions, div, prelude::*, px,
 };
 
+use super::composer::{Draft, EmojiTarget, Suggest};
+use super::emoji::EmojiPicker;
 use super::invitation::Invites;
 use super::layer::LayerAction;
 use super::media::Media;
@@ -87,6 +89,11 @@ pub struct AppShell {
     pub(super) staged: Vec<Staged>,
     pub(super) viewer: Option<Viewer>,
     pub(super) typing: Typing,
+    pub(super) suggest: Option<Suggest>,
+    pub(super) suggest_dismissed: Option<usize>,
+    pub(super) drafts: HashMap<SharedString, Draft>,
+    pub(super) emoji: Entity<EmojiPicker>,
+    pub(super) emoji_target: Option<EmojiTarget>,
     pub(super) window: AnyWindowHandle,
     pub(super) scroller: Entity<MessageScrollerState>,
     pub(super) prefs: Prefs,
@@ -128,6 +135,7 @@ impl AppShell {
         });
         let scroller = cx.new(|cx| MessageScrollerState::new(0, cx));
         let command = cx.new(|cx| CommandState::new(window, cx));
+        let emoji = cx.new(|cx| EmojiPicker::new(window, cx));
 
         let submit_login = |this: &mut Self,
                             _: &_,
@@ -159,6 +167,11 @@ impl AppShell {
                     _ => {}
                 },
             ),
+            cx.observe(&composer, |this, _, cx| {
+                this.refresh_suggest(cx);
+                cx.notify();
+            }),
+            cx.subscribe_in(&emoji, window, Self::emoji_picked),
             cx.observe(&scroller, |_, _, cx| cx.notify()),
             cx.observe_window_appearance(window, |_, window, cx| theme::sync(window, cx)),
             cx.subscribe(&composer, |this, _, event, cx| {
@@ -212,6 +225,11 @@ impl AppShell {
             staged: Vec::new(),
             viewer: None,
             typing: Typing::default(),
+            suggest: None,
+            suggest_dismissed: None,
+            drafts: HashMap::new(),
+            emoji,
+            emoji_target: None,
             window: window.window_handle(),
             scroller,
             prefs: Prefs::load(),
@@ -240,6 +258,7 @@ impl AppShell {
                 self.spaces.clear();
                 self.active_space = None;
                 self.close_timeline(cx);
+                self.drafts.clear();
                 self.media.clear(window, cx);
                 self.clear_notifications(cx);
             }
@@ -284,6 +303,7 @@ impl AppShell {
                 if self.selected.as_ref() == Some(&room_id) {
                     self.close_timeline(cx);
                 }
+                self.drafts.remove(&room_id);
             }
             Event::Invitations(invitations) => self.set_invitations(invitations, cx),
             Event::InviteFailed(room_id) => self.invite_failed(&room_id),
@@ -360,9 +380,8 @@ impl AppShell {
         self.dismiss_notification(&room_id, cx);
         self.selected = Some(room_id.clone());
         self.matrix.send(Command::OpenRoom(room_id));
-        if self.info_open {
-            self.matrix.send(Command::LoadMembers);
-        }
+        self.matrix.send(Command::LoadMembers);
+        self.restore_draft(cx);
         cx.notify();
     }
 
@@ -519,6 +538,7 @@ impl AppShell {
     }
 
     pub(super) fn close_timeline(&mut self, cx: &mut Context<Self>) {
+        self.stash_draft(cx);
         self.selected = None;
         self.rows = Rc::new(Vec::new());
         self.timeline_loaded = false;
@@ -601,15 +621,15 @@ impl AppShell {
         if self.selected.is_none() {
             return;
         }
-        let body = self.composer.read(cx).value().trim().to_string();
+        let body = self.outgoing(cx);
         let uploads = self.take_uploads(cx);
-        if body.is_empty() && uploads.is_empty() {
+        if body.body.is_empty() && uploads.is_empty() {
             return;
         }
         for upload in uploads {
             self.matrix.send(Command::Upload(upload));
         }
-        let command = (!body.is_empty()).then(|| self.take_compose(body));
+        let command = (!body.body.is_empty()).then(|| self.take_compose(body));
         if !matches!(command, Some(Command::Edit { .. })) {
             self.scroller
                 .update(cx, |state, cx| state.scroll_to_end(cx));
@@ -710,6 +730,7 @@ impl Render for AppShell {
                     this.child(self.render_sidebar_handle(cx))
                 })
                 .child(self.render_sidebar_toggle(&palette, cx))
+                .children(self.render_picker_backdrop(cx))
                 .when_some(self.viewer.as_ref(), |this, viewer| {
                     this.child(self.render_viewer(viewer, window, cx))
                 })

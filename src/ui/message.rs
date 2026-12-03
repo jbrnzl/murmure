@@ -12,9 +12,10 @@ use gpui_kit::{
     ease_out_quint, prelude::*, px, rems, transparent_black,
 };
 
+use super::composer::EmojiTarget;
 use super::shell::AppShell;
 use super::widgets::{hint, icon_button};
-use crate::matrix::{Command, MessageId};
+use crate::matrix::{Command, MessageId, Outgoing};
 use crate::model::{Message, Quote, Row};
 use crate::theme::Palette;
 
@@ -115,7 +116,7 @@ impl AppShell {
         self.set_compose(Compose::Message, window, cx);
     }
 
-    pub(super) fn take_compose(&mut self, body: String) -> Command {
+    pub(super) fn take_compose(&mut self, body: Outgoing) -> Command {
         match std::mem::replace(&mut self.compose, Compose::Message) {
             Compose::Message => Command::Send(body),
             Compose::Reply(to, _) => Command::Reply { to, body },
@@ -146,7 +147,7 @@ impl AppShell {
             self.dismiss_viewer(window, cx);
         } else if self.verify.is_some() {
             self.close_verify(window, cx);
-        } else if self.reacting.take().is_some() {
+        } else if self.close_popups(window, cx) || self.reacting.take().is_some() {
             cx.notify();
         } else if !matches!(self.compose, Compose::Message) {
             self.cancel_compose(window, cx);
@@ -237,6 +238,21 @@ impl AppShell {
 
 pub(super) fn is_actionable(message: &Message) -> bool {
     !message.notice
+}
+
+fn more_reactions(
+    shell: &WeakEntity<AppShell>,
+    key: &SharedString,
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    let (shell, key) = (shell.clone(), key.clone());
+    move |event, window, cx| {
+        cx.stop_propagation();
+        let target = EmojiTarget::Reaction {
+            key: key.clone(),
+            at: event.position(),
+        };
+        let _ = shell.update(cx, |this, cx| this.open_emoji(target, window, cx));
+    }
 }
 
 pub(super) fn act(
@@ -408,6 +424,13 @@ pub(super) fn action_bar(
                     .on_click(act(shell, key, MessageAction::React((*emoji).into())))
                     .child(*emoji)
             }))
+            .child(
+                icon_button("more-reactions", IconName::Ellipsis, palette)
+                    .size(px(22.))
+                    .rounded_full()
+                    .tooltip(hint("More"))
+                    .on_click(more_reactions(shell, key)),
+            )
             .with_animation(
                 "reactions-in",
                 Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()),
@@ -488,10 +511,13 @@ pub(super) fn message_menu(
             {
                 let (shell, key) = (shell.clone(), key.clone());
                 move |menu, _, _| {
-                    QUICK_REACTIONS.iter().fold(menu, |menu, emoji| {
-                        let react = MessageAction::React((*emoji).into());
-                        menu.item(PopupMenuItem::new(*emoji).on_click(act(&shell, &key, react)))
-                    })
+                    QUICK_REACTIONS
+                        .iter()
+                        .fold(menu, |menu, emoji| {
+                            let react = MessageAction::React((*emoji).into());
+                            menu.item(PopupMenuItem::new(*emoji).on_click(act(&shell, &key, react)))
+                        })
+                        .item(PopupMenuItem::new("More…").on_click(more_reactions(&shell, &key)))
                 }
             },
         );

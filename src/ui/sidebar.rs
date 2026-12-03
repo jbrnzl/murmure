@@ -275,6 +275,16 @@ impl AppShell {
                         .rounded_full()
                         .bg(palette.accent),
                 )
+            })
+            .when(self.has_draft(&room.id), |this| {
+                this.child(
+                    Icon::new(IconName::Pencil)
+                        .absolute()
+                        .bottom(px(5.))
+                        .right(px(5.))
+                        .size(px(10.))
+                        .text_color(palette.text_faint),
+                )
             });
         self.room_menu(tile, room, cx)
     }
@@ -473,6 +483,13 @@ impl AppShell {
                     })
                     .child(room.name.clone()),
             )
+            .when(self.has_draft(&room.id), |this| {
+                this.child(
+                    Icon::new(IconName::Pencil)
+                        .size_3()
+                        .text_color(palette.text_faint),
+                )
+            })
             .when(unread, |this| {
                 let count = div()
                     .text_size(px(11.))

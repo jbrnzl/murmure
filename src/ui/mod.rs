@@ -1,5 +1,7 @@
+mod composer;
 mod conversation;
 mod decode;
+mod emoji;
 mod files;
 mod invitation;
 mod layer;
