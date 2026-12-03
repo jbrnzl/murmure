@@ -1,10 +1,9 @@
 use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode, ThemeToken};
 use gpui_kit::{App, Hsla, Pixels, Window, black, px, rgb, transparent_black, white};
 
-pub const SIDEBAR_WIDTH: Pixels = px(264.);
-pub const CARD_INSET: Pixels = px(8.);
-pub const CARD_RADIUS: Pixels = px(12.);
-pub const HEADER_HEIGHT: Pixels = px(52.);
+pub const SIDEBAR_WIDTH: Pixels = px(236.);
+pub const SHEET_RADIUS: Pixels = px(14.);
+pub const HEADER_HEIGHT: Pixels = px(48.);
 
 #[derive(Clone, Copy)]
 pub struct Palette {
@@ -17,7 +16,12 @@ pub struct Palette {
     pub text_faint: Hsla,
     pub hover: Hsla,
     pub selected: Hsla,
-    pub field: Hsla,
+    pub glass: Hsla,
+    pub control: Hsla,
+    pub panel: Hsla,
+    pub card: Hsla,
+    pub ink: Hsla,
+    pub on_ink: Hsla,
     pub accent: Hsla,
     pub on_accent: Hsla,
     pub danger: Hsla,
@@ -34,17 +38,22 @@ impl Palette {
 
     fn dark() -> Self {
         Self {
-            wash: Hsla::from(rgb(0x15151b)).opacity(WASH_OPACITY),
-            surface: rgb(0x1d1d24).into(),
+            wash: Hsla::from(rgb(0x141316)).opacity(wash_opacity(0.74)),
+            surface: rgb(0x1c1c1f).into(),
             surface_border: white().opacity(0.08),
-            separator: white().opacity(0.06),
-            text: rgb(0xececf1).into(),
-            text_muted: rgb(0x9c9ca8).into(),
-            text_faint: rgb(0x6d6d79).into(),
-            hover: white().opacity(0.05),
-            selected: white().opacity(0.09),
-            field: white().opacity(0.04),
-            accent: rgb(0x7c7fff).into(),
+            separator: white().opacity(0.07),
+            text: rgb(0xf2f2f5).into(),
+            text_muted: rgb(0xa3a3ad).into(),
+            text_faint: rgb(0x85858f).into(),
+            hover: white().opacity(0.06),
+            selected: white().opacity(0.10),
+            glass: white().opacity(0.13),
+            control: white().opacity(0.08),
+            panel: rgb(0x161618).into(),
+            card: white().opacity(0.05),
+            ink: rgb(0xf2f2f5).into(),
+            on_ink: rgb(0x111113).into(),
+            accent: rgb(0x3d8bff).into(),
             on_accent: white(),
             danger: rgb(0xff6b6b).into(),
         }
@@ -52,17 +61,22 @@ impl Palette {
 
     fn light() -> Self {
         Self {
-            wash: Hsla::from(rgb(0xf1f1f4)).opacity(WASH_OPACITY),
+            wash: Hsla::from(rgb(0xf5f3f0)).opacity(wash_opacity(0.5)),
             surface: white(),
             surface_border: black().opacity(0.08),
-            separator: black().opacity(0.06),
-            text: rgb(0x1c1c21).into(),
-            text_muted: rgb(0x6b6b76).into(),
-            text_faint: rgb(0x9a9aa5).into(),
-            hover: black().opacity(0.04),
+            separator: black().opacity(0.07),
+            text: rgb(0x1d1d1f).into(),
+            text_muted: rgb(0x6e6e76).into(),
+            text_faint: rgb(0x9b9ba3).into(),
+            hover: black().opacity(0.045),
             selected: black().opacity(0.07),
-            field: black().opacity(0.03),
-            accent: rgb(0x5b5ef0).into(),
+            glass: white().opacity(0.72),
+            control: black().opacity(0.055),
+            panel: rgb(0xf5f5f7).into(),
+            card: white(),
+            ink: rgb(0x111113).into(),
+            on_ink: white(),
+            accent: rgb(0x2b7af5).into(),
             on_accent: white(),
             danger: rgb(0xd92d2d).into(),
         }
@@ -70,11 +84,13 @@ impl Palette {
 }
 
 // Background blur is not guaranteed on Linux compositors, so the wash stays near-opaque there.
-const WASH_OPACITY: f32 = if cfg!(target_os = "linux") {
-    0.97
-} else {
-    0.62
-};
+const fn wash_opacity(blurred: f32) -> f32 {
+    if cfg!(target_os = "linux") {
+        0.97
+    } else {
+        blurred
+    }
+}
 
 pub fn sync(window: &mut Window, cx: &mut App) {
     match std::env::var("MURMURE_APPEARANCE").as_deref() {
@@ -94,6 +110,8 @@ pub fn sync(window: &mut Window, cx: &mut App) {
         theme.colors.button_primary_active = palette.accent.opacity(0.8);
         theme.colors.button_primary_foreground = palette.on_accent;
         theme.colors.ring = palette.accent;
+        theme.radius = px(10.);
+        theme.radius_lg = px(14.);
     });
 
     // The window surface paints this token, so clearing it lets the blur show through.

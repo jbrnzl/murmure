@@ -33,7 +33,6 @@ pub struct AppShell {
     pub(super) rows: Rc<Vec<Row>>,
     pub(super) loading_older: bool,
     timeline_loaded: bool,
-    pub(super) filtering: bool,
     pub(super) filter: Entity<InputState>,
     new_chat: Entity<InputState>,
     pub(super) info_open: bool,
@@ -70,7 +69,7 @@ impl AppShell {
                 .placeholder("Write a message…")
         });
         let scroller = cx.new(|cx| MessageScrollerState::new(0, cx));
-        let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter conversations"));
+        let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
         let new_chat = cx.new(|cx| InputState::new(window, cx).placeholder("@name:server"));
 
         let submit_login = |this: &mut Self,
@@ -124,7 +123,6 @@ impl AppShell {
             rows: Rc::new(Vec::new()),
             loading_older: false,
             timeline_loaded: false,
-            filtering: false,
             filter,
             new_chat,
             info_open: false,
@@ -220,17 +218,6 @@ impl AppShell {
         self.matrix.send(Command::OpenRoom(room_id));
         if self.info_open {
             self.matrix.send(Command::LoadMembers);
-        }
-        cx.notify();
-    }
-
-    pub(super) fn toggle_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.filtering = !self.filtering;
-        if self.filtering {
-            self.filter.focus_handle(cx).focus(window, cx);
-        } else {
-            self.filter
-                .update(cx, |state, cx| state.set_value("", window, cx));
         }
         cx.notify();
     }

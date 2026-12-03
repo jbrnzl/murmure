@@ -23,7 +23,6 @@ impl Section {
 pub struct Account {
     pub user_id: SharedString,
     pub display_name: SharedString,
-    pub homeserver: SharedString,
 }
 
 #[derive(Clone)]

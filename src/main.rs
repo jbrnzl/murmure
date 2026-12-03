@@ -37,7 +37,7 @@ fn main() {
                 titlebar: Some(TitlebarOptions {
                     title: Some(flavor::APP_NAME.into()),
                     appears_transparent: true,
-                    traffic_light_position: Some(point(px(19.), px(22.))),
+                    traffic_light_position: Some(point(px(18.), px(18.))),
                 }),
                 ..TitleBar::window_options()
             };

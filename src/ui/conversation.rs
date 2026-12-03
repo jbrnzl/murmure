@@ -1,16 +1,16 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::Textarea;
 use gpui_kit::component::message_scroller::MessageScroller;
-use gpui_kit::component::{Icon, TitleBar, h_flex, v_flex};
+use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::{
-    AnyElement, App, BoxShadow, Context, FontWeight, StyleRefinement, WeakEntity, Window, black,
-    div, prelude::*, px, transparent_black,
+    AnyElement, App, BoxShadow, Context, FontWeight, MouseButton, StyleRefinement, WeakEntity,
+    Window, black, div, prelude::*, px,
 };
 
 use super::shell::AppShell;
 use super::widgets::{avatar, icon_button};
 use crate::model::{Member, Message, Room, Row};
-use crate::theme::{CARD_INSET, CARD_RADIUS, HEADER_HEIGHT, Palette};
+use crate::theme::{HEADER_HEIGHT, Palette, SHEET_RADIUS};
 
 impl AppShell {
     pub(super) fn render_conversation(
@@ -20,23 +20,24 @@ impl AppShell {
     ) -> impl IntoElement + use<> {
         let palette = Palette::of(cx);
 
-        let card = v_flex()
+        let sheet = v_flex()
             .flex_1()
             .min_w_0()
-            .my(CARD_INSET)
-            .mr(CARD_INSET)
-            .rounded(CARD_RADIUS)
+            .rounded_tl(SHEET_RADIUS)
+            .rounded_bl(SHEET_RADIUS)
             .bg(palette.surface)
-            .border_1()
-            .border_color(palette.surface_border)
             .shadow(vec![
-                BoxShadow::new(px(0.), px(2.), black().opacity(0.12)).blur_radius(px(12.)),
+                BoxShadow::new(px(0.), px(0.), black().opacity(0.14)).blur_radius(px(18.)),
             ])
             .overflow_hidden();
 
         let Some(room) = self.room().cloned() else {
-            return card
-                .child(header(&palette))
+            return sheet
+                .child(
+                    self.drag_region("sheet-top", cx)
+                        .flex_shrink_0()
+                        .h(HEADER_HEIGHT),
+                )
                 .child(placeholder("Select a conversation", &palette));
         };
 
@@ -62,17 +63,7 @@ impl AppShell {
         };
 
         let info_open = self.info_open;
-        let selected = palette.selected;
-        card.child(
-            header(&palette).child(room_title(&room, &palette)).child(
-                div().pr_3().child(
-                    icon_button("room-info", IconName::PanelRight, &palette)
-                        .when(info_open, |this| this.bg(selected))
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_info(cx))),
-                ),
-            ),
-        )
-        .child(
+        sheet.child(self.render_header(&room, &palette, cx)).child(
             h_flex()
                 .flex_1()
                 .min_h_0()
@@ -90,25 +81,89 @@ impl AppShell {
         )
     }
 
+    fn render_header(
+        &self,
+        room: &Room,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let Palette {
+            control, selected, ..
+        } = *palette;
+        let info_open = self.info_open;
+
+        let title = h_flex()
+            .id("room-title")
+            .gap_2()
+            .h(px(30.))
+            .max_w(px(360.))
+            .pl_1p5()
+            .pr_3()
+            .rounded_full()
+            .bg(control)
+            .hover(|style| style.bg(selected))
+            // Keeps a press on the title from starting a window drag.
+            .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+            })
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_info(cx)))
+            .child(avatar(&room.name, px(20.), room.direct))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(room.name.clone()),
+            )
+            .when(room.encrypted, |this| {
+                this.child(
+                    Icon::new(IconName::Lock)
+                        .size_3()
+                        .text_color(palette.text_faint),
+                )
+            });
+
+        self.drag_region("sheet-top", cx)
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .h(HEADER_HEIGHT)
+            .px_3()
+            .child(div().flex_1())
+            .child(title)
+            .child(
+                h_flex().flex_1().justify_end().child(
+                    icon_button("room-info", IconName::PanelRight, palette)
+                        .bg(if info_open { selected } else { control })
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_info(cx))),
+                ),
+            )
+    }
+
     fn render_composer(
         &self,
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let can_send = !self.composer.read(cx).value().trim().is_empty();
-        let accent = palette.accent;
+        let Palette { ink, control, .. } = *palette;
 
         div().px_4().pb_4().pt_1().child(
             h_flex()
                 .items_end()
                 .gap_1()
                 .p_1p5()
-                .rounded(px(14.))
-                .bg(palette.field)
+                .rounded(px(22.))
+                .bg(palette.card)
                 .border_1()
                 .border_color(palette.surface_border)
+                .shadow(vec![
+                    BoxShadow::new(px(0.), px(4.), black().opacity(0.08)).blur_radius(px(16.)),
+                ])
                 .child(
                     icon_button("attach", IconName::Plus, palette)
+                        .bg(control)
                         .on_click(cx.listener(|this, _, _, cx| this.attach(cx))),
                 )
                 .child(
@@ -125,14 +180,14 @@ impl AppShell {
                         .items_center()
                         .justify_center()
                         .size(px(28.))
-                        .rounded(px(14.))
+                        .rounded_full()
                         .map(|this| {
                             if can_send {
-                                this.bg(accent)
-                                    .text_color(palette.on_accent)
-                                    .hover(|style| style.bg(accent.opacity(0.88)))
+                                this.bg(ink)
+                                    .text_color(palette.on_ink)
+                                    .hover(|style| style.bg(ink.opacity(0.85)))
                             } else {
-                                this.bg(palette.selected).text_color(palette.text_faint)
+                                this.bg(control).text_color(palette.text_faint)
                             }
                         })
                         .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
@@ -142,131 +197,122 @@ impl AppShell {
     }
 }
 
-fn header(palette: &Palette) -> TitleBar {
-    TitleBar::new()
-        .h(HEADER_HEIGHT)
-        .pl_4()
-        .bg(transparent_black())
-        .border_color(palette.separator)
-        .rounded_t(CARD_RADIUS)
-}
-
-fn room_title(room: &Room, palette: &Palette) -> impl IntoElement + use<> {
-    h_flex()
-        .gap_2p5()
-        .min_w_0()
-        .child(avatar(&room.name, px(26.), room.direct))
-        .child(
-            v_flex()
-                .min_w_0()
-                .child(
-                    h_flex()
-                        .gap_1p5()
-                        .child(
-                            div()
-                                .truncate()
-                                .text_size(px(13.5))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(room.name.clone()),
-                        )
-                        .when(room.encrypted, |this| {
-                            this.child(
-                                Icon::new(IconName::Lock)
-                                    .size_3()
-                                    .text_color(palette.text_faint),
-                            )
-                        }),
-                )
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(px(11.5))
-                        .text_color(palette.text_muted)
-                        .child(room.subtitle.clone()),
-                ),
-        )
-}
-
 const SHOWN_MEMBERS: usize = 200;
 
 fn room_info(room: &Room, members: &[Member], palette: &Palette) -> impl IntoElement + use<> {
     let hidden = members.len().saturating_sub(SHOWN_MEMBERS);
-    let label = |text: String| {
+    let Palette {
+        card,
+        surface_border,
+        separator,
+        text_muted,
+        text_faint,
+        ..
+    } = *palette;
+    let group = move || {
+        v_flex()
+            .rounded(px(12.))
+            .bg(card)
+            .border_1()
+            .border_color(surface_border)
+    };
+    let label = move |text: String| {
         div()
-            .pt_4()
-            .pb_1()
-            .text_size(px(11.))
+            .pt_5()
+            .pb_1p5()
+            .pl_3()
+            .text_size(px(11.5))
             .font_weight(FontWeight::MEDIUM)
-            .text_color(palette.text_faint)
+            .text_color(text_faint)
             .child(text)
     };
+    let shown = members.len().min(SHOWN_MEMBERS);
 
     v_flex()
         .id("room-info-panel")
-        .w(px(248.))
+        .w(px(264.))
         .flex_shrink_0()
         .overflow_y_scroll()
+        .bg(palette.panel)
         .border_l_1()
-        .border_color(palette.separator)
-        .px_4()
-        .py_5()
+        .border_color(separator)
+        .px_3()
+        .pb_4()
         .child(
             v_flex()
                 .items_center()
-                .gap_2()
+                .gap_1p5()
+                .pt_4()
+                .pb_1()
                 .child(avatar(&room.name, px(56.), room.direct))
                 .child(
                     div()
+                        .pt_1()
                         .text_size(px(15.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(room.name.clone()),
                 )
                 .child(
                     div()
-                        .text_color(palette.text_muted)
+                        .px_2()
+                        .text_center()
+                        .text_color(text_muted)
                         .child(room.subtitle.clone()),
                 ),
         )
         .child(label("Security".to_owned()))
         .child(
-            h_flex()
-                .gap_2()
-                .text_color(palette.text_muted)
-                .child(Icon::new(IconName::Lock).size_3p5())
-                .child(if room.encrypted {
-                    "End-to-end encrypted"
-                } else {
-                    "Not encrypted"
-                }),
+            group().child(
+                h_flex()
+                    .h(px(40.))
+                    .px_3()
+                    .gap_2()
+                    .child(Icon::new(IconName::Lock).size_3p5().text_color(text_muted))
+                    .child(div().flex_1().child("Encryption"))
+                    .child(div().text_color(text_muted).child(if room.encrypted {
+                        "End-to-end"
+                    } else {
+                        "Off"
+                    })),
+            ),
         )
         .child(label(if members.is_empty() {
             "Members".to_owned()
         } else {
             format!("Members · {}", members.len())
         }))
-        .children(members.iter().take(SHOWN_MEMBERS).map(|member| {
-            h_flex()
-                .gap_2()
-                .py_1()
-                .child(avatar(&member.name, px(22.), true))
-                .child(
-                    v_flex()
-                        .min_w_0()
-                        .child(div().truncate().child(member.name.clone()))
-                        .child(
-                            div()
-                                .truncate()
-                                .text_size(px(11.))
-                                .text_color(palette.text_faint)
-                                .child(member.user_id.clone()),
-                        ),
-                )
-        }))
+        .when(shown > 0, |this| {
+            this.child(
+                group().children(members.iter().take(SHOWN_MEMBERS).enumerate().map(
+                    |(index, member)| {
+                        h_flex()
+                            .gap_2p5()
+                            .h(px(46.))
+                            .px_3()
+                            .when(index > 0, |this| this.border_t_1().border_color(separator))
+                            .child(avatar(&member.name, px(24.), true))
+                            .child(
+                                v_flex()
+                                    .min_w_0()
+                                    .child(div().truncate().child(member.name.clone()))
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .text_size(px(11.))
+                                            .text_color(text_faint)
+                                            .child(member.user_id.clone()),
+                                    ),
+                            )
+                    },
+                )),
+            )
+        })
         .when(hidden > 0, |this| {
             this.child(
                 div()
-                    .pt_1()
-                    .text_color(palette.text_faint)
+                    .pt_2()
+                    .pl_3()
+                    .text_color(text_faint)
                     .child(format!("and {hidden} more")),
             )
         })
@@ -343,7 +389,7 @@ fn render_message(
     leads_group: bool,
     palette: &Palette,
 ) -> impl IntoElement + use<> {
-    let hover = palette.field;
+    let hover = palette.hover;
     let body = div()
         .min_w_0()
         .line_height(px(20.))
@@ -359,8 +405,8 @@ fn render_message(
                         .gap_1p5()
                         .px_2()
                         .py_1()
-                        .rounded(px(8.))
-                        .bg(palette.field)
+                        .rounded(px(10.))
+                        .bg(palette.control)
                         .border_1()
                         .border_color(palette.separator)
                         .child(

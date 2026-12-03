@@ -290,12 +290,6 @@ async fn try_start_session(
     let mut account = Account {
         user_id: user_id.to_string().into(),
         display_name: user_id.localpart().to_owned().into(),
-        homeserver: client
-            .homeserver()
-            .host_str()
-            .unwrap_or_default()
-            .to_owned()
-            .into(),
     };
     let _ = events.send(Event::SignedIn(account.clone()));
 
