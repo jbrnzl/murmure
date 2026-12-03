@@ -260,6 +260,7 @@ fn timeline_rows(
     let mut previous_sender = None;
     let mut previous_day = None;
     let mut last_message: Option<(usize, &UserId)> = None;
+    unread.begin_pass(items);
 
     for item in items {
         let event = match item.kind() {

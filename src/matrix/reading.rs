@@ -21,6 +21,7 @@ enum Mark {
 pub struct Unread {
     mark: Mark,
     passed: bool,
+    unanchored: bool,
 }
 
 impl Unread {
@@ -41,7 +42,20 @@ impl Unread {
         Self {
             mark: read.map_or(Mark::Absent, Mark::After),
             passed: false,
+            unanchored: false,
         }
+    }
+
+    /// A receipt older than everything loaded makes every loaded message unread.
+    pub fn begin_pass(&mut self, items: &Vector<Arc<TimelineItem>>) {
+        let loaded = |read: &OwnedEventId| {
+            items
+                .iter()
+                .filter_map(|item| item.as_event())
+                .any(|event| event.event_id() == Some(read))
+        };
+        self.unanchored = matches!(&self.mark, Mark::After(read) if !loaded(read));
+        self.passed = self.unanchored;
     }
 
     /// Takes every event in timeline order; true for the message the divider sits above.
@@ -54,7 +68,11 @@ impl Unread {
                     && !event.is_own()
                     && let Some(event_id) = event_id
                 {
-                    self.mark = Mark::From(event_id.to_owned());
+                    if self.unanchored {
+                        self.passed = false;
+                    } else {
+                        self.mark = Mark::From(event_id.to_owned());
+                    }
                     return true;
                 }
                 self.passed |= event_id == Some(read);
@@ -67,7 +85,7 @@ impl Unread {
 
     pub fn end_pass(&mut self) {
         // Everything was read at opening: a message that comes later gets no divider.
-        if self.passed && matches!(self.mark, Mark::After(_)) {
+        if self.passed && !self.unanchored && matches!(self.mark, Mark::After(_)) {
             self.mark = Mark::Absent;
         }
         self.passed = false;

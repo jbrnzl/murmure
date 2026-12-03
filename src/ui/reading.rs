@@ -74,12 +74,13 @@ impl AppShell {
     }
 }
 
+/// The divider's row when it is new or sits above another message than before.
 pub(super) fn unread_index(old: &[Row], new: &[Row]) -> Option<usize> {
-    let is_unread = |row: &Row| matches!(row, Row::Unread);
-    if old.iter().any(is_unread) {
-        return None;
-    }
-    new.iter().position(is_unread)
+    let position = |rows: &[Row]| rows.iter().position(|row| matches!(row, Row::Unread));
+    let index = position(new)?;
+    let below = new.get(index + 1).map(Row::key);
+    let kept = position(old).is_some_and(|before| old.get(before + 1).map(Row::key) == below);
+    (!kept).then_some(index)
 }
 
 pub(super) fn unread_divider(palette: &Palette) -> Div {
