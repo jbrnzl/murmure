@@ -6,7 +6,8 @@ use gpui_kit::SharedString;
 use matrix_sdk::Room as SdkRoom;
 use matrix_sdk::deserialized_responses::SyncOrStrippedState;
 use matrix_sdk::ruma::events::SyncStateEvent;
-use matrix_sdk::ruma::events::room::message::MessageType;
+use matrix_sdk::ruma::events::room::MediaSource;
+use matrix_sdk::ruma::events::room::message::{ImageMessageEventContent, MessageType};
 use matrix_sdk::ruma::events::space::child::SpaceChildEventContent;
 use matrix_sdk::ruma::{MilliSecondsSinceUnixEpoch, OwnedRoomId, RoomId};
 use matrix_sdk_ui::RoomListService;
@@ -18,10 +19,11 @@ use matrix_sdk_ui::timeline::{
 };
 use tokio::sync::mpsc::UnboundedSender;
 
-use super::Event;
-use crate::model::{Message, Room, Row, Section, Space};
+use super::{Event, MediaRequest};
+use crate::model::{ImagePreview, Message, Room, Row, Section, Space};
 
 const ROOM_LIST_PAGE: usize = 10_000;
+const MAX_UNSCALED_IMAGE: u64 = 4 << 20;
 
 pub async fn watch_rooms(service: Arc<RoomListService>, events: UnboundedSender<Event>) {
     let room_list = match service.all_rooms().await {
@@ -93,6 +95,7 @@ async fn spaces(rooms: &[&SdkRoom]) -> Vec<Space> {
                 .unwrap_or_else(|| room.room_id().to_string())
                 .into(),
             rooms: descendants(room.room_id(), &children),
+            avatar: room.avatar_url().map(|url| url.to_string().into()),
         })
         .collect()
 }
@@ -152,7 +155,20 @@ async fn room_summary(room: &SdkRoom) -> Room {
         encrypted: room.encryption_state().is_encrypted(),
         unread: room.num_unread_messages(),
         highlight: room.num_unread_mentions() > 0,
+        avatar: room_avatar(room, direct),
     }
+}
+
+fn room_avatar(room: &SdkRoom, direct: bool) -> Option<SharedString> {
+    let url = room.avatar_url().or_else(|| {
+        // A direct chat without a picture of its own shows the other person's.
+        let info = direct.then(|| room.clone_info())?;
+        match info.heroes() {
+            [hero] => hero.avatar_url.clone(),
+            _ => None,
+        }
+    })?;
+    Some(url.to_string().into())
 }
 
 pub async fn watch_timeline(
@@ -219,6 +235,8 @@ fn timeline_rows(items: &Vector<Arc<TimelineItem>>) -> Vec<Row> {
                 notice: kind == Kind::Notice,
                 file: kind == Kind::File,
                 pending: event.is_local_echo(),
+                sender_avatar: sender_avatar(event),
+                preview: image_preview(event),
             },
         });
     }
@@ -258,6 +276,50 @@ fn event_body(event: &EventTimelineItem) -> Option<(String, Kind)> {
         MsgLikeKind::Poll(_) => notice("Poll"),
         _ => None,
     }
+}
+
+fn image_preview(event: &EventTimelineItem) -> Option<ImagePreview> {
+    let TimelineItemContent::MsgLike(content) = event.content() else {
+        return None;
+    };
+    let MsgLikeKind::Message(message) = &content.kind else {
+        return None;
+    };
+    let MessageType::Image(image) = message.msgtype() else {
+        return None;
+    };
+    let info = image.info.as_deref();
+    let size = info.and_then(|info| {
+        let width = u32::try_from(info.width?).ok()?;
+        let height = u32::try_from(info.height?).ok()?;
+        Some((width, height))
+    });
+    Some(ImagePreview {
+        media: MediaRequest::preview(preview_source(image)?),
+        size,
+        captioned: image.caption().is_some(),
+    })
+}
+
+fn preview_source(image: &ImageMessageEventContent) -> Option<MediaSource> {
+    // The server scales a plain image; an encrypted one only has what its sender attached.
+    if matches!(image.source, MediaSource::Plain(_)) {
+        return Some(image.source.clone());
+    }
+    let info = image.info.as_deref();
+    if let Some(thumbnail) = info.and_then(|info| info.thumbnail_source.clone()) {
+        return Some(thumbnail);
+    }
+    let size = u64::from(info?.size?);
+    (size <= MAX_UNSCALED_IMAGE).then(|| image.source.clone())
+}
+
+fn sender_avatar(event: &EventTimelineItem) -> Option<SharedString> {
+    match event.sender_profile() {
+        TimelineDetails::Ready(profile) => profile.avatar_url.as_ref(),
+        _ => None,
+    }
+    .map(|url| url.to_string().into())
 }
 
 fn sender_name(event: &EventTimelineItem) -> String {

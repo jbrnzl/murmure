@@ -91,6 +91,10 @@ pub fn tint(name: &str) -> Hsla {
     hsla(hue(name) as f32 / 360., 0.62, 0.64, 1.)
 }
 
+pub fn avatar_radius(size: Pixels, round: bool) -> Pixels {
+    if round { size } else { size * 0.3 }
+}
+
 pub fn avatar(name: &str, size: Pixels, round: bool) -> Div {
     let hue = hue(name);
     let from = tint(name);
@@ -107,7 +111,7 @@ pub fn avatar(name: &str, size: Pixels, round: bool) -> Div {
         .items_center()
         .justify_center()
         .size(size)
-        .rounded(if round { size } else { size * 0.3 })
+        .rounded(avatar_radius(size, round))
         .bg(linear_gradient(
             160.,
             linear_color_stop(from, 0.),

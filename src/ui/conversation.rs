@@ -9,8 +9,9 @@ use gpui_kit::{
     Pixels, StyleRefinement, WeakEntity, Window, black, div, ease_out_quint, prelude::*, px,
 };
 
+use super::media::Media;
 use super::shell::{AppShell, ToggleInfo};
-use super::widgets::{avatar, hint, hint_for, icon_button};
+use super::widgets::{hint, hint_for, icon_button};
 use crate::model::{Member, Message, Room, Row};
 use crate::theme::{HEADER_HEIGHT, Palette, SHEET_RADIUS};
 
@@ -46,6 +47,7 @@ impl AppShell {
 
         let rows = self.rows.clone();
         let shell = cx.weak_entity();
+        let media = self.media.clone();
         let loading_older = self.loading_older;
         let timeline = if rows.is_empty() {
             placeholder("No messages yet", &palette).into_any_element()
@@ -53,7 +55,7 @@ impl AppShell {
             MessageScroller::new("timeline", self.scroller.clone(), move |index, _, cx| {
                 let palette = Palette::of(cx);
                 match rows.get(index) {
-                    Some(row) => render_row(row, &palette, loading_older, &shell),
+                    Some(row) => render_row(row, &palette, loading_older, &shell, &media),
                     None => div().into_any_element(),
                 }
             })
@@ -86,7 +88,7 @@ impl AppShell {
                             .flex_shrink_0()
                             .justify_end()
                             .overflow_hidden()
-                            .child(room_info(&room, &self.members, &palette))
+                            .child(room_info(&room, &self.members, &self.media, &palette))
                             .with_animation(
                                 "room-info-in",
                                 Animation::new(Duration::from_millis(220))
@@ -125,7 +127,10 @@ impl AppShell {
                 cx.stop_propagation();
             })
             .on_click(cx.listener(|this, _, _, cx| this.toggle_info(cx)))
-            .child(avatar(&room.name, px(20.), room.direct))
+            .child(
+                self.media
+                    .avatar(room.avatar.as_ref(), &room.name, px(20.), room.direct),
+            )
             .child(
                 div()
                     .min_w_0()
@@ -222,7 +227,12 @@ impl AppShell {
 const SHOWN_MEMBERS: usize = 200;
 const INFO_WIDTH: Pixels = px(264.);
 
-fn room_info(room: &Room, members: &[Member], palette: &Palette) -> impl IntoElement + use<> {
+fn room_info(
+    room: &Room,
+    members: &[Member],
+    media: &Media,
+    palette: &Palette,
+) -> impl IntoElement + use<> {
     let hidden = members.len().saturating_sub(SHOWN_MEMBERS);
     let Palette {
         card,
@@ -267,7 +277,7 @@ fn room_info(room: &Room, members: &[Member], palette: &Palette) -> impl IntoEle
                 .gap_1p5()
                 .pt_4()
                 .pb_1()
-                .child(avatar(&room.name, px(56.), room.direct))
+                .child(media.avatar(room.avatar.as_ref(), &room.name, px(56.), room.direct))
                 .child(
                     div()
                         .pt_1()
@@ -313,7 +323,12 @@ fn room_info(room: &Room, members: &[Member], palette: &Palette) -> impl IntoEle
                             .h(px(46.))
                             .px_3()
                             .when(index > 0, |this| this.border_t_1().border_color(separator))
-                            .child(avatar(&member.name, px(24.), true))
+                            .child(media.avatar(
+                                member.avatar.as_ref(),
+                                &member.name,
+                                px(24.),
+                                true,
+                            ))
                             .child(
                                 v_flex()
                                     .min_w_0()
@@ -384,6 +399,7 @@ fn render_row(
     palette: &Palette,
     loading_older: bool,
     shell: &WeakEntity<AppShell>,
+    media: &Media,
 ) -> AnyElement {
     match row {
         Row::LoadOlder => {
@@ -431,7 +447,7 @@ fn render_row(
             message,
             leads_group,
             ..
-        } => render_message(message, *leads_group, palette).into_any_element(),
+        } => render_message(message, *leads_group, palette, media).into_any_element(),
     }
 }
 
@@ -439,8 +455,13 @@ fn render_message(
     message: &Message,
     leads_group: bool,
     palette: &Palette,
+    media: &Media,
 ) -> impl IntoElement + use<> {
     let hover = palette.hover;
+    let preview = message.preview.as_ref().and_then(|preview| {
+        let captioned = preview.captioned;
+        Some((media.preview(preview, palette)?, captioned))
+    });
     let body = div()
         .min_w_0()
         .line_height(px(20.))
@@ -449,7 +470,13 @@ fn render_message(
         })
         .when(message.pending, |this| this.opacity(0.55))
         .map(|this| {
-            if message.file {
+            if let Some((preview, captioned)) = preview {
+                this.flex()
+                    .flex_col()
+                    .items_start()
+                    .child(preview)
+                    .when(captioned, |this| this.child(message.body.clone()))
+            } else if message.file {
                 this.flex().child(
                     h_flex()
                         .my_0p5()
@@ -481,7 +508,12 @@ fn render_message(
             if leads_group {
                 this.pt_2()
                     .pb_0p5()
-                    .child(div().pt_0p5().child(avatar(&message.sender, px(30.), true)))
+                    .child(div().pt_0p5().child(media.avatar(
+                        message.sender_avatar.as_ref(),
+                        &message.sender,
+                        px(30.),
+                        true,
+                    )))
                     .child(
                         v_flex()
                             .flex_1()
