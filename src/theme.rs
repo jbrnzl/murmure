@@ -16,7 +16,10 @@ pub struct Palette {
     pub text_faint: Hsla,
     pub hover: Hsla,
     pub selected: Hsla,
-    pub glass: Hsla,
+    pub raised: Hsla,
+    pub raised_border: Hsla,
+    pub layer: Hsla,
+    pub backdrop: Hsla,
     pub control: Hsla,
     pub panel: Hsla,
     pub card: Hsla,
@@ -47,7 +50,10 @@ impl Palette {
             text_faint: rgb(0x85858f).into(),
             hover: white().opacity(0.06),
             selected: white().opacity(0.10),
-            glass: white().opacity(0.13),
+            raised: white().opacity(0.13),
+            raised_border: white().opacity(0.06),
+            layer: rgb(0x242427).into(),
+            backdrop: black().opacity(0.4),
             control: white().opacity(0.08),
             panel: rgb(0x161618).into(),
             card: white().opacity(0.05),
@@ -70,7 +76,10 @@ impl Palette {
             text_faint: rgb(0x9b9ba3).into(),
             hover: black().opacity(0.045),
             selected: black().opacity(0.07),
-            glass: white().opacity(0.72),
+            raised: white(),
+            raised_border: black().opacity(0.06),
+            layer: rgb(0xfcfcfd).into(),
+            backdrop: black().opacity(0.22),
             control: black().opacity(0.055),
             panel: rgb(0xf5f5f7).into(),
             card: white(),
@@ -110,6 +119,12 @@ pub fn sync(window: &mut Window, cx: &mut App) {
         theme.colors.button_primary_active = palette.accent.opacity(0.8);
         theme.colors.button_primary_foreground = palette.on_accent;
         theme.colors.ring = palette.accent;
+        theme.colors.accent = palette.hover;
+        theme.colors.accent_foreground = palette.text;
+        theme.colors.popover = palette.layer;
+        theme.colors.popover_foreground = palette.text;
+        theme.colors.muted_foreground = palette.text_muted;
+        theme.colors.border = palette.separator;
         theme.radius = px(10.);
         theme.radius_lg = px(14.);
     });

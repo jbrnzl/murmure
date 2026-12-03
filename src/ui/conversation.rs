@@ -1,10 +1,12 @@
+use std::time::Duration;
+
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::Textarea;
 use gpui_kit::component::message_scroller::MessageScroller;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::{
-    AnyElement, App, BoxShadow, Context, FontWeight, MouseButton, StyleRefinement, WeakEntity,
-    Window, black, div, prelude::*, px,
+    Animation, AnimationExt as _, AnyElement, App, BoxShadow, Context, FontWeight, MouseButton,
+    Pixels, StyleRefinement, WeakEntity, Window, black, div, ease_out_quint, prelude::*, px,
 };
 
 use super::shell::AppShell;
@@ -38,7 +40,7 @@ impl AppShell {
                         .flex_shrink_0()
                         .h(HEADER_HEIGHT),
                 )
-                .child(placeholder("Select a conversation", &palette));
+                .child(empty_state(&palette));
         };
 
         let rows = self.rows.clone();
@@ -76,7 +78,21 @@ impl AppShell {
                         .child(self.render_composer(&palette, cx)),
                 )
                 .when(info_open, |this| {
-                    this.child(room_info(&room, &self.members, &palette))
+                    this.child(
+                        div()
+                            .id("room-info-slot")
+                            .flex()
+                            .flex_shrink_0()
+                            .justify_end()
+                            .overflow_hidden()
+                            .child(room_info(&room, &self.members, &palette))
+                            .with_animation(
+                                "room-info-in",
+                                Animation::new(Duration::from_millis(220))
+                                    .with_easing(ease_out_quint()),
+                                |this, delta| this.w(INFO_WIDTH * delta).opacity(delta),
+                            ),
+                    )
                 }),
         )
     }
@@ -135,6 +151,7 @@ impl AppShell {
             .child(
                 h_flex().flex_1().justify_end().child(
                     icon_button("room-info", IconName::PanelRight, palette)
+                        .rounded_full()
                         .bg(if info_open { selected } else { control })
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_info(cx))),
                 ),
@@ -163,6 +180,7 @@ impl AppShell {
                 ])
                 .child(
                     icon_button("attach", IconName::Plus, palette)
+                        .rounded_full()
                         .bg(control)
                         .on_click(cx.listener(|this, _, _, cx| this.attach(cx))),
                 )
@@ -198,6 +216,7 @@ impl AppShell {
 }
 
 const SHOWN_MEMBERS: usize = 200;
+const INFO_WIDTH: Pixels = px(264.);
 
 fn room_info(room: &Room, members: &[Member], palette: &Palette) -> impl IntoElement + use<> {
     let hidden = members.len().saturating_sub(SHOWN_MEMBERS);
@@ -230,7 +249,7 @@ fn room_info(room: &Room, members: &[Member], palette: &Palette) -> impl IntoEle
 
     v_flex()
         .id("room-info-panel")
-        .w(px(264.))
+        .w(INFO_WIDTH)
         .flex_shrink_0()
         .overflow_y_scroll()
         .bg(palette.panel)
@@ -316,6 +335,34 @@ fn room_info(room: &Room, members: &[Member], palette: &Palette) -> impl IntoEle
                     .child(format!("and {hidden} more")),
             )
         })
+}
+
+fn empty_state(palette: &Palette) -> impl IntoElement + use<> {
+    let shortcut = if cfg!(target_os = "macos") {
+        "⌘K"
+    } else {
+        "Ctrl K"
+    };
+    v_flex()
+        .flex_1()
+        .items_center()
+        .justify_center()
+        .gap_2()
+        .pb(HEADER_HEIGHT)
+        .child(
+            div()
+                .text_size(px(28.))
+                .font_weight(FontWeight::BOLD)
+                .child("No conversation open"),
+        )
+        .child(
+            div()
+                .text_size(px(15.))
+                .text_color(palette.text_muted)
+                .child(format!(
+                    "Press {shortcut} to find a conversation or start a new one."
+                )),
+        )
 }
 
 fn placeholder(text: &'static str, palette: &Palette) -> impl IntoElement + use<> {

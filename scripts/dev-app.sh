@@ -13,4 +13,7 @@ cargo build
 pkill -f "$APP/Contents/MacOS/murmure" || true
 make_bundle target/debug/murmure "$APP" dev.murmure.app "Murmure Dev"
 codesign --force --sign - "$APP"
-open --env MURMURE_DEV_LOGIN="$USER_NAME" --env MURMURE_DEV_PASSWORD="$PASSWORD" "$APP"
+# Without saved window state, a crash never leaves a "reopen windows?" dialog for the next launch.
+open --env MURMURE_DEV_LOGIN="$USER_NAME" --env MURMURE_DEV_PASSWORD="$PASSWORD" \
+  ${MURMURE_APPEARANCE:+--env MURMURE_APPEARANCE="$MURMURE_APPEARANCE"} \
+  "$APP" --args -ApplePersistenceIgnoreState YES

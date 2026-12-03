@@ -10,7 +10,7 @@ use gpui_kit::{
     actions, point, prelude::*, px, size,
 };
 
-use ui::AppShell;
+use ui::{AppShell, ToggleLayer};
 
 actions!(murmure, [Quit]);
 
@@ -20,7 +20,18 @@ fn main() {
         .run(|cx| {
             gpui_kit::init(cx);
 
-            cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
+            cx.bind_keys([
+                KeyBinding::new("cmd-q", Quit, None),
+                KeyBinding::new(
+                    if cfg!(target_os = "macos") {
+                        "cmd-k"
+                    } else {
+                        "ctrl-k"
+                    },
+                    ToggleLayer,
+                    None,
+                ),
+            ]);
             cx.on_action(|_: &Quit, cx| cx.quit());
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {

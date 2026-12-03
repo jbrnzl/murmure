@@ -1,19 +1,24 @@
-use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui_kit::component::input::{Input, InputEvent, InputState, TextareaState};
+use gpui_kit::component::button::ButtonVariant;
+use gpui_kit::component::command::CommandState;
+use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::component::message_scroller::MessageScrollerState;
 use gpui_kit::component::{InteractiveElementExt as _, WindowExt as _};
 use gpui_kit::{
-    Context, Div, Entity, Focusable as _, ListOffset, MouseButton, MouseMoveEvent,
-    PathPromptOptions, SharedString, Stateful, Subscription, Task, Window, WindowControlArea, div,
+    Context, Div, Entity, FocusHandle, ListOffset, MouseButton, MouseMoveEvent, PathPromptOptions,
+    SharedString, Stateful, Subscription, Task, Window, WindowControlArea, actions, div,
     prelude::*, px,
 };
+
+use super::layer::LayerAction;
 
 use crate::flavor;
 use crate::matrix::{Command, Event, Matrix};
 use crate::model::{Account, Member, Room, Row};
 use crate::theme::{self, HEADER_HEIGHT, Palette};
+
+actions!(murmure, [ToggleLayer]);
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Phase {
@@ -33,8 +38,10 @@ pub struct AppShell {
     pub(super) rows: Rc<Vec<Row>>,
     pub(super) loading_older: bool,
     timeline_loaded: bool,
-    pub(super) filter: Entity<InputState>,
-    new_chat: Entity<InputState>,
+    pub(super) focus_handle: FocusHandle,
+    pub(super) command: Entity<CommandState>,
+    pub(super) layer_open: bool,
+    pub(super) layer_actions: Vec<Vec<LayerAction>>,
     pub(super) info_open: bool,
     pub(super) members: Vec<Member>,
     pub(super) homeserver: Entity<InputState>,
@@ -69,8 +76,7 @@ impl AppShell {
                 .placeholder("Write a message…")
         });
         let scroller = cx.new(|cx| MessageScrollerState::new(0, cx));
-        let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
-        let new_chat = cx.new(|cx| InputState::new(window, cx).placeholder("@name:server"));
+        let command = cx.new(|cx| CommandState::new(window, cx));
 
         let submit_login = |this: &mut Self,
                             _: &_,
@@ -93,11 +99,6 @@ impl AppShell {
                     _ => {}
                 },
             ),
-            cx.subscribe(&filter, |_, _, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::Change) {
-                    cx.notify();
-                }
-            }),
             cx.observe(&scroller, |_, _, cx| cx.notify()),
             cx.observe_window_appearance(window, |_, window, cx| theme::sync(window, cx)),
         ];
@@ -123,8 +124,10 @@ impl AppShell {
             rows: Rc::new(Vec::new()),
             loading_older: false,
             timeline_loaded: false,
-            filter,
-            new_chat,
+            focus_handle: cx.focus_handle(),
+            command,
+            layer_open: false,
+            layer_actions: Vec::new(),
             info_open: false,
             members: Vec::new(),
             homeserver,
@@ -144,6 +147,7 @@ impl AppShell {
                 self.phase = Phase::SignedOut;
                 self.login_error = error.map(Into::into);
                 self.account = None;
+                self.layer_open = false;
                 self.rooms.clear();
                 self.close_timeline(cx);
             }
@@ -155,6 +159,7 @@ impl AppShell {
             Event::SignedIn(account) => {
                 self.phase = Phase::Ready;
                 self.account = Some(account);
+                self.focus_handle.focus(window, cx);
                 self.password
                     .update(cx, |state, cx| state.set_value("", window, cx));
             }
@@ -230,40 +235,26 @@ impl AppShell {
         cx.notify();
     }
 
-    pub(super) fn open_new_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.new_chat
-            .update(cx, |state, cx| state.set_value("", window, cx));
-        let input = self.new_chat.clone();
-        let shell = cx.weak_entity();
+    pub(super) fn confirm_sign_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let matrix = self.matrix.clone();
         let surface = Palette::of(cx).surface;
-        let focus_input = Cell::new(true);
-        window.open_alert_dialog(cx, move |alert, window, cx| {
-            if focus_input.replace(false) {
-                input.focus_handle(cx).focus(window, cx);
-            }
-            let shell = shell.clone();
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let matrix = matrix.clone();
             alert
                 .bg(surface)
-                .title("New conversation")
-                .description("Enter the Matrix ID of the person you want to message.")
-                .child(Input::new(&input))
+                .title("Sign out of Murmure?")
+                .description(
+                    "This device's encryption keys are removed. Encrypted \
+                     history that is not backed up will no longer be readable.",
+                )
                 .confirm()
-                .ok_text("Start")
-                .on_ok(move |_, _, cx| {
-                    shell
-                        .update(cx, |this, cx| this.start_chat(cx))
-                        .unwrap_or(true)
+                .ok_text("Sign out")
+                .ok_variant(ButtonVariant::Danger)
+                .on_ok(move |_, _, _| {
+                    matrix.send(Command::Logout);
+                    true
                 })
         });
-    }
-
-    fn start_chat(&mut self, cx: &mut Context<Self>) -> bool {
-        let user_id = self.new_chat.read(cx).value().trim().to_string();
-        if user_id.is_empty() {
-            return false;
-        }
-        self.matrix.send(Command::StartChat(user_id));
-        true
     }
 
     pub(super) fn attach(&mut self, cx: &mut Context<Self>) {
@@ -409,8 +400,11 @@ impl Render for AppShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = Palette::of(cx);
         let root = div()
+            .relative()
             .flex()
             .size_full()
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(Self::toggle_layer))
             .bg(palette.wash)
             .text_color(palette.text)
             .text_size(px(13.));
@@ -422,7 +416,10 @@ impl Render for AppShell {
             Phase::SignedOut | Phase::SigningIn { .. } => root.child(self.render_login(window, cx)),
             Phase::Ready => root
                 .child(self.render_sidebar(window, cx))
-                .child(self.render_conversation(window, cx)),
+                .child(self.render_conversation(window, cx))
+                .when(self.layer_open, |this| {
+                    this.child(self.render_layer(window, cx))
+                }),
         }
     }
 }

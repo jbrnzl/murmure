@@ -2,7 +2,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::{
     BoxShadow, Div, ElementId, MouseButton, Pixels, Stateful, black, div, hsla, linear_color_stop,
-    linear_gradient, prelude::*, px, white,
+    linear_gradient, prelude::*, px, transparent_black, white,
 };
 
 use crate::theme::Palette;
@@ -22,7 +22,7 @@ pub fn icon_button(id: &'static str, icon: IconName, palette: &Palette) -> State
         .items_center()
         .justify_center()
         .size(px(28.))
-        .rounded_full()
+        .rounded(px(7.))
         .text_color(text_muted)
         .hover(|style| style.bg(hover).text_color(text))
         .active(|style| style.bg(selected))
@@ -35,7 +35,12 @@ pub fn icon_button(id: &'static str, icon: IconName, palette: &Palette) -> State
 }
 
 pub fn sidebar_row(id: impl Into<ElementId>, selected: bool, palette: &Palette) -> Stateful<Div> {
-    let Palette { hover, glass, .. } = *palette;
+    let Palette {
+        hover,
+        raised,
+        raised_border,
+        ..
+    } = *palette;
     div()
         .id(id)
         .flex()
@@ -44,14 +49,16 @@ pub fn sidebar_row(id: impl Into<ElementId>, selected: bool, palette: &Palette) 
         .gap_2()
         .h(px(30.))
         .px_2()
-        .rounded(px(9.))
+        .rounded(px(7.))
+        .border_1()
         .map(|this| {
             if selected {
-                this.bg(glass).shadow(vec![
-                    BoxShadow::new(px(0.), px(1.), black().opacity(0.08)).blur_radius(px(3.)),
+                this.bg(raised).border_color(raised_border).shadow(vec![
+                    BoxShadow::new(px(0.), px(1.), black().opacity(0.1)).blur_radius(px(3.)),
                 ])
             } else {
-                this.hover(|style| style.bg(hover))
+                this.border_color(transparent_black())
+                    .hover(|style| style.bg(hover))
             }
         })
 }
