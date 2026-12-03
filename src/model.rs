@@ -103,3 +103,14 @@ impl Row {
         }
     }
 }
+
+#[derive(Clone)]
+pub struct Invitation {
+    pub id: SharedString,
+    pub name: SharedString,
+    pub topic: SharedString,
+    pub direct: bool,
+    pub space: bool,
+    pub inviter_name: SharedString,
+    pub inviter_id: SharedString,
+}

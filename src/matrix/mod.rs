@@ -1,4 +1,5 @@
 mod auth;
+mod invites;
 mod session;
 mod sync;
 mod verification;
@@ -18,7 +19,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::JoinHandle;
 
 use crate::flavor;
-use crate::model::{Account, Member, Room, Row, Space, Trust, Verifying};
+use crate::model::{Account, Invitation, Member, Room, Row, Space, Trust, Verifying};
 
 pub use verification::Answer;
 
@@ -51,6 +52,10 @@ pub enum Command {
     VerificationAnswer(Answer),
     Logout,
     SessionExpired,
+    AnswerInvite {
+        room_id: SharedString,
+        accept: bool,
+    },
 }
 
 pub enum Event {
@@ -79,6 +84,8 @@ pub enum Event {
     Trust(Trust),
     Verifying(Verifying),
     Error(String),
+    Invitations(Vec<Invitation>),
+    InviteFailed(SharedString),
 }
 
 #[derive(Clone)]
@@ -328,6 +335,16 @@ async fn run(
                     &events,
                     Some("Your session has expired. Sign in again.".to_owned()),
                 );
+            }
+            Command::AnswerInvite { room_id, accept } => {
+                if let Some(session) = &session {
+                    tokio::spawn(invites::answer(
+                        session.client.clone(),
+                        room_id,
+                        accept,
+                        events.clone(),
+                    ));
+                }
             }
         }
     }

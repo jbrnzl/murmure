@@ -79,6 +79,7 @@ impl AppShell {
                                 .child("Verify this session"),
                         )
                     })
+                    .children(self.render_invitations(&palette, cx))
                     .when(!favourites.is_empty(), |this| {
                         this.child(
                             div()

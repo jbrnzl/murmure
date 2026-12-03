@@ -22,6 +22,7 @@ pub(super) enum LayerAction {
     SetFavourite(bool),
     Verify,
     SignOut,
+    OpenInvitation(SharedString),
 }
 
 enum Lead {
@@ -142,7 +143,7 @@ impl AppShell {
 
     pub(super) fn close_layer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.layer_open = false;
-        if self.selected.is_some() {
+        if self.room().is_some() {
             self.composer.focus_handle(cx).focus(window, cx);
         } else {
             self.focus_handle.focus(window, cx);
@@ -179,6 +180,7 @@ impl AppShell {
                 cx.notify();
                 return;
             }
+            LayerAction::OpenInvitation(room_id) => self.select_invitation(room_id, cx),
         }
         self.close_layer(window, cx);
     }
@@ -215,8 +217,10 @@ impl AppShell {
                 action: LayerAction::OpenRoom(room.id.clone()),
             })
             .collect();
-        if !rooms.is_empty() {
-            sections.push(("Conversations", rooms));
+        let mut conversations = self.invitation_rows(&needle);
+        conversations.extend(rooms);
+        if !conversations.is_empty() {
+            sections.push(("Conversations", conversations));
         }
 
         if !needle.is_empty() {
@@ -227,7 +231,7 @@ impl AppShell {
             };
             let favourite = self.room().map(|room| room.section == Section::Favourites);
             let commands: Vec<_> = [
-                self.selected.is_some().then(|| {
+                self.room().is_some().then(|| {
                     LayerRow::command(info, IconName::PanelRight, LayerAction::ToggleInfo)
                 }),
                 favourite.map(|favourite| {
@@ -268,6 +272,31 @@ impl AppShell {
         }
 
         sections
+    }
+
+    fn invitation_rows(&self, needle: &str) -> Vec<LayerRow> {
+        self.invites
+            .list
+            .iter()
+            .filter(|invitation| {
+                needle.is_empty() || invitation.name.to_lowercase().contains(needle)
+            })
+            .map(|invitation| LayerRow {
+                lead: Lead::Avatar {
+                    direct: invitation.direct,
+                },
+                title: invitation.name.clone(),
+                detail: if invitation.inviter_id.is_empty() {
+                    None
+                } else if invitation.direct {
+                    Some(invitation.inviter_id.clone())
+                } else {
+                    Some(format!("Invited by {}", invitation.inviter_name).into())
+                },
+                badge: Some("Invite"),
+                action: LayerAction::OpenInvitation(invitation.id.clone()),
+            })
+            .collect()
     }
 
     pub(super) fn render_layer(

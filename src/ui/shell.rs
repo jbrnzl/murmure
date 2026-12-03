@@ -12,6 +12,7 @@ use gpui_kit::{
     Task, Window, WindowControlArea, actions, div, prelude::*, px,
 };
 
+use super::invitation::Invites;
 use super::layer::LayerAction;
 use super::sidebar::ResizeSidebar;
 use super::toast::Toast;
@@ -52,6 +53,7 @@ pub struct AppShell {
     pub(super) login_error: Option<SharedString>,
     pub(super) account: Option<Account>,
     pub(super) rooms: Vec<Room>,
+    pub(super) invites: Invites,
     pub(super) spaces: Vec<Space>,
     pub(super) active_space: Option<SharedString>,
     pub(super) selected: Option<SharedString>,
@@ -162,6 +164,7 @@ impl AppShell {
             login_error: None,
             account: None,
             rooms: Vec::new(),
+            invites: Invites::default(),
             spaces: Vec::new(),
             active_space: None,
             selected: None,
@@ -203,6 +206,7 @@ impl AppShell {
                 self.trust = Trust::default();
                 self.verify = None;
                 self.rooms.clear();
+                self.invites = Invites::default();
                 self.spaces.clear();
                 self.active_space = None;
                 self.close_timeline(cx);
@@ -242,6 +246,8 @@ impl AppShell {
                     self.close_timeline(cx);
                 }
             }
+            Event::Invitations(invitations) => self.set_invitations(invitations, cx),
+            Event::InviteFailed(room_id) => self.invite_failed(&room_id),
             Event::Trust(trust) => self.trust = trust,
             Event::Verifying(step) => self.show_verifying(step, window, cx),
             Event::Error(message) => {
@@ -320,7 +326,7 @@ impl AppShell {
     }
 
     fn toggle_info_action(&mut self, _: &ToggleInfo, _: &mut Window, cx: &mut Context<Self>) {
-        if self.selected.is_some() {
+        if self.room().is_some() {
             self.toggle_info(cx);
         }
     }
@@ -462,7 +468,7 @@ impl AppShell {
         .detach();
     }
 
-    fn close_timeline(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn close_timeline(&mut self, cx: &mut Context<Self>) {
         self.selected = None;
         self.rows = Rc::new(Vec::new());
         self.timeline_loaded = false;
