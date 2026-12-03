@@ -46,7 +46,7 @@ EOF
 
 seed() {
   URL="$URL" PASSWORD="$PASSWORD" python3 - <<'EOF'
-import json, os, urllib.request, uuid
+import json, os, struct, urllib.request, uuid, zlib
 
 URL, PASSWORD = os.environ["URL"], os.environ["PASSWORD"]
 
@@ -71,6 +71,35 @@ def send(token, room, text):
     call("PUT", f"/_matrix/client/v3/rooms/{room}/send/m.room.message/{uuid.uuid4()}",
          {"msgtype": "m.text", "body": text}, token)
 
+def png(width, height, pixel):
+    rows = b"".join(b"\x00" + bytes(channel for x in range(width) for channel in pixel(x, y))
+                    for y in range(height))
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    return (b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+def upload(token, data):
+    request = urllib.request.Request(URL + "/_matrix/media/v3/upload", method="POST", data=data)
+    request.add_header("Content-Type", "image/png")
+    request.add_header("Authorization", f"Bearer {token}")
+    with urllib.request.urlopen(request) as response:
+        return json.load(response)["content_uri"]
+
+def pictures(room):
+    portrait = png(256, 256, lambda x, y: (250 - y // 2, 120 + x // 4, 90 + y // 3))
+    call("PUT", "/_matrix/client/v3/profile/@bob:localhost/avatar_url",
+         {"avatar_url": upload(bob, portrait)}, bob)
+    badge = png(256, 256, lambda x, y: (40, 70 + x // 3, 235 - y // 3) if (x // 64 + y // 64) % 2
+                else (30, 50 + x // 4, 190 - y // 4))
+    call("PUT", f"/_matrix/client/v3/rooms/{room}/state/m.room.avatar", {"url": upload(alice, badge)}, alice)
+    sketch = png(960, 600, lambda x, y: (236, 234, 230) if x < 240 else
+                 (255, 255, 255) if 280 < x < 920 and y % 90 > 50 else (246, 246, 248))
+    call("PUT", f"/_matrix/client/v3/rooms/{room}/send/m.room.message/{uuid.uuid4()}",
+         {"msgtype": "m.image", "body": "sidebar-sketch.png", "url": upload(bob, sketch),
+          "info": {"w": 960, "h": 600, "mimetype": "image/png", "size": len(sketch)}}, bob)
+
 alice, bob = login("alice"), login("bob")
 
 def room(name, topic, direct=False):
@@ -92,6 +121,7 @@ for sender, text in [
     (alice, "Perfect. Next step is the real sync loop."),
 ]:
     send(sender, dev, text)
+pictures(dev)
 
 crit = room("Design crit", "Weekly review, Thursdays")
 send(bob, crit, "Dropping the composer mockups here before the review.")
