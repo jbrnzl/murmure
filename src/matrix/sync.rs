@@ -6,9 +6,11 @@ use gpui_kit::SharedString;
 use matrix_sdk::deserialized_responses::SyncOrStrippedState;
 use matrix_sdk::ruma::events::SyncStateEvent;
 use matrix_sdk::ruma::events::room::MediaSource;
-use matrix_sdk::ruma::events::room::message::{ImageMessageEventContent, MessageType};
+use matrix_sdk::ruma::events::room::message::{
+    ImageMessageEventContent, MessageFormat, MessageType,
+};
 use matrix_sdk::ruma::events::space::child::SpaceChildEventContent;
-use matrix_sdk::ruma::{MilliSecondsSinceUnixEpoch, OwnedRoomId, RoomId};
+use matrix_sdk::ruma::{MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedRoomId, RoomId, UserId};
 use matrix_sdk::{Room as SdkRoom, RoomState};
 use matrix_sdk_ui::RoomListService;
 use matrix_sdk_ui::eyeball_im::Vector;
@@ -16,14 +18,14 @@ use matrix_sdk_ui::room_list_service::filters::{
     new_filter_any, new_filter_invite, new_filter_joined,
 };
 use matrix_sdk_ui::timeline::{
-    EventTimelineItem, MsgLikeKind, Timeline, TimelineDetails, TimelineItem, TimelineItemContent,
-    TimelineItemKind, VirtualTimelineItem,
+    EventTimelineItem, Message as TimelineMessage, MsgLikeContent, MsgLikeKind, Profile, Timeline,
+    TimelineDetails, TimelineItem, TimelineItemContent, TimelineItemKind, VirtualTimelineItem,
 };
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::invites::{self, DirectInvites};
-use super::{Event, MediaRequest};
-use crate::model::{ImagePreview, Message, Room, Row, Section, Space};
+use super::{Event, MediaRequest, html};
+use crate::model::{ImagePreview, Message, Quote, Reaction, Room, Row, Section, Space, excerpt};
 
 const ROOM_LIST_PAGE: usize = 10_000;
 const MAX_UNSCALED_IMAGE: u64 = 4 << 20;
@@ -190,16 +192,19 @@ pub async fn watch_timeline(
     room_id: SharedString,
     events: UnboundedSender<Event>,
 ) {
+    let own_user = timeline.room().own_user_id().to_owned();
+    let mut quotes_requested = HashSet::new();
     let (mut items, stream) = timeline.subscribe().await;
     pin_mut!(stream);
     loop {
         let event = Event::Timeline {
             room_id: room_id.clone(),
-            rows: timeline_rows(&items),
+            rows: timeline_rows(&items, &own_user),
         };
         if events.send(event).is_err() {
             break;
         }
+        fetch_quotes(&timeline, &items, &mut quotes_requested);
         let Some(diffs) = stream.next().await else {
             break;
         };
@@ -209,7 +214,32 @@ pub async fn watch_timeline(
     }
 }
 
-fn timeline_rows(items: &Vector<Arc<TimelineItem>>) -> Vec<Row> {
+fn fetch_quotes(
+    timeline: &Arc<Timeline>,
+    items: &Vector<Arc<TimelineItem>>,
+    requested: &mut HashSet<OwnedEventId>,
+) {
+    for item in items {
+        let Some(event) = item.as_event() else {
+            continue;
+        };
+        let unavailable = event
+            .content()
+            .as_msglike()
+            .and_then(|content| content.in_reply_to.as_ref())
+            .is_some_and(|reply| reply.event.is_unavailable());
+        if let Some(event_id) = event.event_id().filter(|_| unavailable)
+            && requested.insert(event_id.to_owned())
+        {
+            let (timeline, event_id) = (timeline.clone(), event_id.to_owned());
+            tokio::spawn(async move {
+                let _ = timeline.fetch_details_for_event(&event_id).await;
+            });
+        }
+    }
+}
+
+fn timeline_rows(items: &Vector<Arc<TimelineItem>>, own_user: &UserId) -> Vec<Row> {
     let mut rows = Vec::with_capacity(items.len() + 1);
     let mut reached_start = false;
     let mut previous_sender = None;
@@ -225,9 +255,17 @@ fn timeline_rows(items: &Vector<Arc<TimelineItem>>) -> Vec<Row> {
             TimelineItemKind::Virtual(_) => continue,
             TimelineItemKind::Event(event) => event,
         };
-        let Some((body, kind)) = event_body(event) else {
+        let TimelineItemContent::MsgLike(content) = event.content() else {
             continue;
         };
+        let Some((body, kind)) = event_body(content) else {
+            continue;
+        };
+        let message = match &content.kind {
+            MsgLikeKind::Message(message) => Some(message),
+            _ => None,
+        };
+        let text = message.filter(|message| matches!(message.msgtype(), MessageType::Text(_)));
         let day = local_time(event.timestamp()).map(|time| time.date());
         if let Some(day) = day.filter(|day| previous_day != Some(*day)) {
             rows.push(Row::Day {
@@ -242,16 +280,25 @@ fn timeline_rows(items: &Vector<Arc<TimelineItem>>) -> Vec<Row> {
         rows.push(Row::Message {
             key: item.unique_id().0.clone().into(),
             leads_group,
-            message: Message {
-                sender: sender_name(event).into(),
+            message: Box::new(Message {
+                id: event.identifier(),
+                sender: profile_name(event.sender_profile(), event.sender()).into(),
+                html: message.and_then(message_html).map(Into::into),
                 body: body.into(),
                 time: time_label(event.timestamp()).into(),
                 notice: kind == Kind::Notice,
                 file: kind == Kind::File,
                 pending: event.is_local_echo(),
+                own: event.is_own(),
+                editable: text.is_some() && event.is_editable(),
+                can_reply: message.is_some() && event.can_be_replied_to(),
+                edited: message.is_some_and(TimelineMessage::is_edited),
+                redacted: matches!(content.kind, MsgLikeKind::Redacted),
+                reply: quote(content),
+                reactions: reactions(event, own_user),
                 sender_avatar: sender_avatar(event),
                 preview: image_preview(event),
-            },
+            }),
         });
     }
 
@@ -268,10 +315,7 @@ enum Kind {
     Notice,
 }
 
-fn event_body(event: &EventTimelineItem) -> Option<(String, Kind)> {
-    let TimelineItemContent::MsgLike(content) = event.content() else {
-        return None;
-    };
+fn event_body(content: &MsgLikeContent) -> Option<(String, Kind)> {
     let notice = |text: &str| Some((text.to_owned(), Kind::Notice));
     match &content.kind {
         MsgLikeKind::Message(message) => {
@@ -290,6 +334,53 @@ fn event_body(event: &EventTimelineItem) -> Option<(String, Kind)> {
         MsgLikeKind::Poll(_) => notice("Poll"),
         _ => None,
     }
+}
+
+fn message_html(message: &TimelineMessage) -> Option<String> {
+    let formatted = match message.msgtype() {
+        MessageType::Text(content) => &content.formatted,
+        MessageType::Notice(content) => &content.formatted,
+        MessageType::Emote(content) => &content.formatted,
+        _ => return None,
+    };
+    match formatted {
+        Some(formatted) if formatted.format == MessageFormat::Html => {
+            Some(html::link_urls(&formatted.body))
+        }
+        _ => html::has_url(message.body()).then(|| html::from_plain(message.body())),
+    }
+}
+
+fn quote(content: &MsgLikeContent) -> Option<Quote> {
+    let reply = content.in_reply_to.as_ref()?;
+    let placeholder = |text: &'static str| Quote {
+        sender: "".into(),
+        excerpt: text.into(),
+    };
+    Some(match &reply.event {
+        TimelineDetails::Ready(event) => Quote {
+            sender: profile_name(&event.sender_profile, &event.sender).into(),
+            excerpt: match &event.content {
+                TimelineItemContent::MsgLike(content) => event_body(content),
+                _ => None,
+            }
+            .map_or("Message".into(), |(body, _)| excerpt(&body)),
+        },
+        TimelineDetails::Error(_) => placeholder("Message unavailable"),
+        _ => placeholder("Loading…"),
+    })
+}
+
+fn reactions(event: &EventTimelineItem, own_user: &UserId) -> Vec<Reaction> {
+    event
+        .reactions()
+        .iter()
+        .map(|(key, senders)| Reaction {
+            key: key.clone().into(),
+            count: senders.len(),
+            own: senders.contains_key(own_user),
+        })
+        .collect()
 }
 
 fn image_preview(event: &EventTimelineItem) -> Option<ImagePreview> {
@@ -336,12 +427,12 @@ fn sender_avatar(event: &EventTimelineItem) -> Option<SharedString> {
     .map(|url| url.to_string().into())
 }
 
-fn sender_name(event: &EventTimelineItem) -> String {
-    match event.sender_profile() {
+fn profile_name(profile: &TimelineDetails<Profile>, user: &UserId) -> String {
+    match profile {
         TimelineDetails::Ready(profile) => profile.display_name.clone(),
         _ => None,
     }
-    .unwrap_or_else(|| event.sender().localpart().to_owned())
+    .unwrap_or_else(|| user.localpart().to_owned())
 }
 
 fn local_time(timestamp: MilliSecondsSinceUnixEpoch) -> Option<jiff::ZonedDateTime> {

@@ -5,11 +5,16 @@ use gpui_kit::component::input::Textarea;
 use gpui_kit::component::message_scroller::MessageScroller;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, App, BoxShadow, Context, FontWeight, MouseButton,
-    Pixels, StyleRefinement, WeakEntity, Window, black, div, ease_out_quint, prelude::*, px,
+    Animation, AnimationExt as _, AnyElement, App, BoxShadow, Context, Div, FontWeight,
+    MouseButton, Pixels, SharedString, Stateful, StyleRefinement, WeakEntity, Window, black, div,
+    ease_out_quint, prelude::*, px,
 };
 
 use super::media::Media;
+use super::message::{
+    Compose, action_bar, deleted, edited_mark, is_actionable, message_menu, message_row, quote,
+    reactions, rich_text,
+};
 use super::shell::{AppShell, ToggleInfo};
 use super::widgets::{hint, hint_for, icon_button};
 use crate::model::{Member, Message, Room, Row};
@@ -56,13 +61,21 @@ impl AppShell {
         let shell = cx.weak_entity();
         let media = self.media.clone();
         let loading_older = self.loading_older;
+        let reacting = self.reacting.clone();
         let timeline = if rows.is_empty() {
             placeholder("No messages yet", &palette).into_any_element()
         } else {
             MessageScroller::new("timeline", self.scroller.clone(), move |index, _, cx| {
                 let palette = Palette::of(cx);
                 match rows.get(index) {
-                    Some(row) => render_row(row, &palette, loading_older, &shell, &media),
+                    Some(row) => render_row(
+                        row,
+                        &palette,
+                        loading_older,
+                        &shell,
+                        &media,
+                        reacting.as_ref(),
+                    ),
                     None => div().into_any_element(),
                 }
             })
@@ -179,12 +192,13 @@ impl AppShell {
     ) -> impl IntoElement + use<> {
         let can_send = !self.composer.read(cx).value().trim().is_empty();
         let Palette { ink, control, .. } = *palette;
+        let (send_icon, send_hint) = match self.compose {
+            Compose::Edit(..) => (IconName::Check, "Save"),
+            _ => (IconName::ArrowUp, "Send"),
+        };
 
         div().px_4().pb_4().pt_1().child(
-            h_flex()
-                .items_end()
-                .gap_1()
-                .p_1p5()
+            v_flex()
                 .rounded(px(22.))
                 .bg(palette.card)
                 .border_1()
@@ -192,40 +206,47 @@ impl AppShell {
                 .shadow(vec![
                     BoxShadow::new(px(0.), px(4.), black().opacity(0.08)).blur_radius(px(16.)),
                 ])
+                .children(self.render_compose_strip(palette, cx))
                 .child(
-                    icon_button("attach", IconName::Plus, palette)
-                        .rounded_full()
-                        .bg(control)
-                        .tooltip(hint("Attach a file"))
-                        .on_click(cx.listener(|this, _, _, cx| this.attach(cx))),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(Textarea::new(&self.composer).appearance(false)),
-                )
-                .child(
-                    div()
-                        .id("send")
-                        .flex()
-                        .flex_shrink_0()
-                        .items_center()
-                        .justify_center()
-                        .size(px(28.))
-                        .rounded_full()
-                        .map(|this| {
-                            if can_send {
-                                this.bg(ink)
-                                    .text_color(palette.on_ink)
-                                    .hover(|style| style.bg(ink.opacity(0.85)))
-                            } else {
-                                this.bg(control).text_color(palette.text_faint)
-                            }
-                        })
-                        .tooltip(hint("Send"))
-                        .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
-                        .child(Icon::new(IconName::ArrowUp).size_4()),
+                    h_flex()
+                        .items_end()
+                        .gap_1()
+                        .p_1p5()
+                        .child(
+                            icon_button("attach", IconName::Plus, palette)
+                                .rounded_full()
+                                .bg(control)
+                                .tooltip(hint("Attach a file"))
+                                .on_click(cx.listener(|this, _, _, cx| this.attach(cx))),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(Textarea::new(&self.composer).appearance(false)),
+                        )
+                        .child(
+                            div()
+                                .id("send")
+                                .flex()
+                                .flex_shrink_0()
+                                .items_center()
+                                .justify_center()
+                                .size(px(28.))
+                                .rounded_full()
+                                .map(|this| {
+                                    if can_send {
+                                        this.bg(ink)
+                                            .text_color(palette.on_ink)
+                                            .hover(|style| style.bg(ink.opacity(0.85)))
+                                    } else {
+                                        this.bg(control).text_color(palette.text_faint)
+                                    }
+                                })
+                                .tooltip(hint(send_hint))
+                                .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
+                                .child(Icon::new(send_icon).size_4()),
+                        ),
                 ),
         )
     }
@@ -407,6 +428,7 @@ fn render_row(
     loading_older: bool,
     shell: &WeakEntity<AppShell>,
     media: &Media,
+    reacting: Option<&SharedString>,
 ) -> AnyElement {
     match row {
         Row::LoadOlder => {
@@ -451,19 +473,36 @@ fn render_row(
             .child(div().flex_1().h_px().bg(palette.separator))
             .into_any_element(),
         Row::Message {
+            key,
             message,
             leads_group,
-            ..
-        } => render_message(message, *leads_group, palette, media).into_any_element(),
+        } => {
+            let row = render_message(key, message, *leads_group, palette, media, shell);
+            if !is_actionable(message) {
+                return row.into_any_element();
+            }
+            let reacting = reacting == Some(key);
+            let row = row.child(action_bar(
+                key,
+                message,
+                *leads_group,
+                reacting,
+                palette,
+                shell,
+            ));
+            message_menu(row, key, message, shell).into_any_element()
+        }
     }
 }
 
 fn render_message(
+    key: &SharedString,
     message: &Message,
     leads_group: bool,
     palette: &Palette,
     media: &Media,
-) -> impl IntoElement + use<> {
+    shell: &WeakEntity<AppShell>,
+) -> Stateful<Div> {
     let hover = palette.hover;
     let preview = message.preview.as_ref().and_then(|preview| {
         let captioned = preview.captioned;
@@ -477,7 +516,9 @@ fn render_message(
         })
         .when(message.pending, |this| this.opacity(0.55))
         .map(|this| {
-            if let Some((preview, captioned)) = preview {
+            if message.redacted {
+                this.child(deleted(palette))
+            } else if let Some((preview, captioned)) = preview {
                 this.flex()
                     .flex_col()
                     .items_start()
@@ -501,12 +542,30 @@ fn render_message(
                         )
                         .child(div().min_w_0().truncate().child(message.body.clone())),
                 )
+            } else if let Some(html) = &message.html {
+                this.child(rich_text(html))
+                    .when(message.edited, |this| this.child(edited_mark(palette)))
+            } else if message.edited {
+                this.flex()
+                    .flex_wrap()
+                    .items_baseline()
+                    .gap_x_1p5()
+                    .child(div().min_w_0().child(message.body.clone()))
+                    .child(edited_mark(palette))
             } else {
                 this.child(message.body.clone())
             }
         });
+    let body = v_flex()
+        .min_w_0()
+        .children(message.reply.as_ref().map(|reply| quote(reply, palette)))
+        .child(body)
+        .when(!message.reactions.is_empty(), |this| {
+            this.child(reactions(key, message, palette, shell))
+        });
 
-    h_flex()
+    message_row(key)
+        .flex()
         .items_start()
         .gap_3()
         .px_5()

@@ -67,9 +67,12 @@ def login(user):
         "initial_device_display_name": "seed",
     })["access_token"]
 
-def send(token, room, text):
-    call("PUT", f"/_matrix/client/v3/rooms/{room}/send/m.room.message/{uuid.uuid4()}",
-         {"msgtype": "m.text", "body": text}, token)
+def event(token, room, kind, content):
+    return call("PUT", f"/_matrix/client/v3/rooms/{room}/send/{kind}/{uuid.uuid4()}",
+                content, token)["event_id"]
+
+def send(token, room, text, **extra):
+    return event(token, room, "m.room.message", {"msgtype": "m.text", "body": text, **extra})
 
 def png(width, height, pixel):
     rows = b"".join(b"\x00" + bytes(channel for x in range(width) for channel in pixel(x, y))
@@ -100,6 +103,30 @@ def pictures(room):
          {"msgtype": "m.image", "body": "sidebar-sketch.png", "url": upload(bob, sketch),
           "info": {"w": 960, "h": 600, "mimetype": "image/png", "size": len(sketch)}}, bob)
 
+def actions(room):
+    formatted = send(bob, room,
+        "**Markdown** lands with *italic*, ~~strike~~ and `code`: https://spec.matrix.org\n"
+        "- lists\n- quotes\n> Calm software is quiet by default.",
+        format="org.matrix.custom.html",
+        formatted_body="<p><strong>Markdown</strong> lands with <em>italic</em>, <del>strike</del> "
+                       "and <code>code</code>: <a href=\"https://spec.matrix.org\">the spec</a></p>"
+                       "<ul><li>lists</li><li>quotes</li></ul>"
+                       "<blockquote><p>Calm software is quiet by default.</p></blockquote>"
+                       "<pre><code class=\"language-rust\">fn main() {\n"
+                       "    println!(\"hello\");\n}\n</code></pre>")
+    send(alice, room, "Plain links work too: https://matrix.org/docs")
+    send(alice, room, "Agreed, shipping it.",
+         **{"m.relates_to": {"m.in_reply_to": {"event_id": formatted}}})
+    for token, key in [(alice, "👍"), (bob, "👍"), (bob, "🎉")]:
+        event(token, room, "m.reaction",
+              {"m.relates_to": {"rel_type": "m.annotation", "event_id": formatted, "key": key}})
+    typo = send(bob, room, "Teh reply strip sits above the input.")
+    send(bob, room, "* The reply strip sits above the input.",
+         **{"m.new_content": {"msgtype": "m.text", "body": "The reply strip sits above the input."},
+            "m.relates_to": {"rel_type": "m.replace", "event_id": typo}})
+    gone = send(bob, room, "Wrong room, sorry.")
+    call("PUT", f"/_matrix/client/v3/rooms/{room}/redact/{gone}/{uuid.uuid4()}", {}, bob)
+
 alice, bob = login("alice"), login("bob")
 
 def room(name, topic, direct=False):
@@ -122,6 +149,7 @@ for sender, text in [
 ]:
     send(sender, dev, text)
 pictures(dev)
+actions(dev)
 
 crit = room("Design crit", "Weekly review, Thursdays")
 send(bob, crit, "Dropping the composer mockups here before the review.")

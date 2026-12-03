@@ -121,6 +121,9 @@ pub fn sync(window: &mut Window, cx: &mut App) {
         theme.colors.button_primary_active = palette.accent.opacity(0.8);
         theme.colors.button_primary_foreground = palette.on_accent;
         theme.colors.ring = palette.accent;
+        theme.colors.link = palette.accent;
+        theme.colors.link_hover = palette.accent.opacity(0.8);
+        theme.colors.link_active = palette.accent.opacity(0.7);
         theme.colors.accent = palette.hover;
         theme.colors.accent_foreground = palette.text;
         theme.colors.popover = palette.layer;

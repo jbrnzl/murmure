@@ -1,4 +1,5 @@
 mod auth;
+mod html;
 mod invites;
 mod media;
 mod notifications;
@@ -6,6 +7,7 @@ mod session;
 mod sync;
 mod verification;
 
+pub use matrix_sdk_ui::timeline::TimelineEventItemId as MessageId;
 pub use media::MediaRequest;
 
 use std::path::PathBuf;
@@ -13,8 +15,11 @@ use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
 use gpui_kit::SharedString;
+use matrix_sdk::room::edit::EditedContent;
 use matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType;
-use matrix_sdk::ruma::events::room::message::RoomMessageEventContent;
+use matrix_sdk::ruma::events::room::message::{
+    RoomMessageEventContent, RoomMessageEventContentWithoutRelation,
+};
 use matrix_sdk::ruma::{RoomId, UserId};
 use matrix_sdk::{Client, Room as SdkRoom, RoomMemberships, SessionChange};
 use matrix_sdk_ui::sync_service::SyncService;
@@ -41,6 +46,19 @@ pub enum Command {
     CancelLogin,
     OpenRoom(SharedString),
     Send(String),
+    Reply {
+        to: MessageId,
+        body: String,
+    },
+    Edit {
+        id: MessageId,
+        body: String,
+    },
+    ToggleReaction {
+        id: MessageId,
+        key: SharedString,
+    },
+    Redact(MessageId),
     SendFile(PathBuf),
     LoadOlder,
     LoadMembers,
@@ -207,10 +225,60 @@ async fn run(
             Command::Send(body) => {
                 if let Some(timeline) = session.as_ref().and_then(|s| s.timeline.clone())
                     && let Err(error) = timeline
-                        .send(RoomMessageEventContent::text_plain(body).into())
+                        .send(RoomMessageEventContent::text_markdown(body).into())
                         .await
                 {
                     let _ = events.send(Event::Error(format!("Could not send: {error}")));
+                }
+            }
+            Command::Reply { to, body } => {
+                if let Some(timeline) = session.as_ref().and_then(|s| s.timeline.clone()) {
+                    let content = RoomMessageEventContentWithoutRelation::text_markdown(body);
+                    let sent = match to {
+                        MessageId::EventId(event_id) => {
+                            timeline.send_reply(content, event_id).await.map(drop)
+                        }
+                        MessageId::TransactionId(_) => timeline
+                            .send(content.with_relation(None).into())
+                            .await
+                            .map(drop),
+                    };
+                    if let Err(error) = sent {
+                        let _ = events.send(Event::Error(format!("Could not send: {error}")));
+                    }
+                }
+            }
+            Command::Edit { id, body } => {
+                if let Some(timeline) = session.as_ref().and_then(|s| s.timeline.clone()) {
+                    let content = RoomMessageEventContentWithoutRelation::text_markdown(body);
+                    if let Err(error) = timeline
+                        .edit(&id, EditedContent::RoomMessage(content))
+                        .await
+                    {
+                        let _ = events.send(Event::Error(format!("Could not edit: {error}")));
+                    }
+                }
+            }
+            Command::ToggleReaction { id, key } => {
+                if let Some(timeline) = session.as_ref().and_then(|s| s.timeline.clone()) {
+                    let events = events.clone();
+                    tokio::spawn(async move {
+                        if let Err(error) = timeline.toggle_reaction(&id, &key).await {
+                            let _ = events.send(Event::Error(format!("Could not react: {error}")));
+                        }
+                    });
+                }
+            }
+            Command::Redact(id) => {
+                if let Some(timeline) = session.as_ref().and_then(|s| s.timeline.clone()) {
+                    let events = events.clone();
+                    tokio::spawn(async move {
+                        if let Err(error) = timeline.redact(&id, None).await {
+                            let _ = events.send(Event::Error(format!(
+                                "Could not delete the message: {error}"
+                            )));
+                        }
+                    });
                 }
             }
             Command::SendFile(path) => {

@@ -8,14 +8,15 @@ use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::component::message_scroller::MessageScrollerState;
 use gpui_kit::component::{InteractiveElementExt as _, WindowExt as _};
 use gpui_kit::{
-    ClipboardItem, Context, Div, DragMoveEvent, Entity, FocusHandle, KeyDownEvent, ListOffset,
-    MouseButton, MouseMoveEvent, PathPromptOptions, Pixels, SharedString, Stateful, Subscription,
-    Task, Window, WindowControlArea, actions, div, prelude::*, px,
+    AnyWindowHandle, ClipboardItem, Context, Div, DragMoveEvent, Entity, FocusHandle, KeyDownEvent,
+    ListOffset, MouseButton, MouseMoveEvent, PathPromptOptions, Pixels, SharedString, Stateful,
+    Subscription, Task, Window, WindowControlArea, actions, div, prelude::*, px,
 };
 
 use super::invitation::Invites;
 use super::layer::LayerAction;
 use super::media::Media;
+use super::message::Compose;
 use super::sidebar::ResizeSidebar;
 use super::toast::Toast;
 use super::verify::VerifyUi;
@@ -78,6 +79,9 @@ pub struct AppShell {
     pub(super) verify: Option<VerifyUi>,
     pub(super) recovery_key: Entity<InputState>,
     pub(super) composer: Entity<TextareaState>,
+    pub(super) compose: Compose,
+    pub(super) reacting: Option<SharedString>,
+    pub(super) window: AnyWindowHandle,
     pub(super) scroller: Entity<MessageScrollerState>,
     pub(super) prefs: Prefs,
     pub(super) sidebar_toggled: bool,
@@ -194,6 +198,9 @@ impl AppShell {
             verify: None,
             recovery_key,
             composer,
+            compose: Compose::Message,
+            reacting: None,
+            window: window.window_handle(),
             scroller,
             prefs: Prefs::load(),
             sidebar_toggled: false,
@@ -499,6 +506,7 @@ impl AppShell {
         self.timeline_loaded = false;
         self.loading_older = false;
         self.members.clear();
+        self.drop_compose(cx);
         self.scroller.update(cx, |state, cx| state.reset(0, cx));
     }
 
@@ -562,11 +570,14 @@ impl AppShell {
         if body.is_empty() || self.selected.is_none() {
             return;
         }
-        self.matrix.send(Command::Send(body));
+        let command = self.take_compose(body);
+        if !matches!(command, Command::Edit { .. }) {
+            self.scroller
+                .update(cx, |state, cx| state.scroll_to_end(cx));
+        }
+        self.matrix.send(command);
         self.composer
             .update(cx, |state, cx| state.set_value("", window, cx));
-        self.scroller
-            .update(cx, |state, cx| state.scroll_to_end(cx));
         cx.notify();
     }
 
@@ -616,6 +627,7 @@ impl Render for AppShell {
             .flex()
             .size_full()
             .track_focus(&self.focus_handle)
+            .on_action(cx.listener(Self::cancel_compose_action))
             .on_action(cx.listener(Self::toggle_layer))
             .on_action(cx.listener(Self::new_conversation))
             .on_action(cx.listener(Self::toggle_sidebar))
