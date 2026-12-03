@@ -1,6 +1,7 @@
 mod conversation;
 mod layer;
 mod login;
+mod media;
 mod shell;
 mod sidebar;
 mod toast;

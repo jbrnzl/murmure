@@ -2,6 +2,8 @@ use std::collections::HashSet;
 
 use gpui_kit::SharedString;
 
+use crate::matrix::MediaRequest;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Section {
     Favourites,
@@ -44,6 +46,7 @@ pub enum Verifying {
 pub struct Account {
     pub user_id: SharedString,
     pub display_name: SharedString,
+    pub avatar: Option<SharedString>,
 }
 
 #[derive(Clone)]
@@ -56,6 +59,7 @@ pub struct Room {
     pub encrypted: bool,
     pub unread: u64,
     pub highlight: bool,
+    pub avatar: Option<SharedString>,
 }
 
 #[derive(Clone)]
@@ -63,12 +67,21 @@ pub struct Space {
     pub id: SharedString,
     pub name: SharedString,
     pub rooms: HashSet<SharedString>,
+    pub avatar: Option<SharedString>,
 }
 
 #[derive(Clone)]
 pub struct Member {
     pub name: SharedString,
     pub user_id: SharedString,
+    pub avatar: Option<SharedString>,
+}
+
+#[derive(Clone)]
+pub struct ImagePreview {
+    pub media: MediaRequest,
+    pub size: Option<(u32, u32)>,
+    pub captioned: bool,
 }
 
 #[derive(Clone)]
@@ -79,6 +92,8 @@ pub struct Message {
     pub notice: bool,
     pub file: bool,
     pub pending: bool,
+    pub sender_avatar: Option<SharedString>,
+    pub preview: Option<ImagePreview>,
 }
 
 #[derive(Clone)]

@@ -10,7 +10,7 @@ use gpui_kit::{
 };
 
 use super::shell::{AppShell, RoomAction, ToggleSidebar};
-use super::widgets::{avatar, hint, hint_for, icon_button, raised, shortcut, sidebar_row, tint};
+use super::widgets::{hint, hint_for, icon_button, raised, shortcut, sidebar_row, tint};
 use crate::model::{Room, Section, Space, Trust};
 use crate::theme::{HEADER_HEIGHT, Palette, SIDEBAR_DEFAULT_WIDTH};
 
@@ -252,7 +252,10 @@ impl AppShell {
             })
             .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
             .on_click(cx.listener(move |this, _, _, cx| this.select_room(room_id.clone(), cx)))
-            .child(avatar(&room.name, px(22.), room.direct))
+            .child(
+                self.media
+                    .avatar(room.avatar.as_ref(), &room.name, px(22.), room.direct),
+            )
             .when(unread, |this| {
                 this.child(
                     div()
@@ -322,7 +325,11 @@ impl AppShell {
                             .bg(tint(&space.name).opacity(0.3)),
                     )
                 })
-                .child(avatar(&space.name, px(18.), false).opacity(if active { 1. } else { 0.5 })),
+                .child(
+                    self.media
+                        .avatar(space.avatar.as_ref(), &space.name, px(18.), false)
+                        .opacity(if active { 1. } else { 0.5 }),
+                ),
             None => button
                 .text_color(if active {
                     palette.text
@@ -369,13 +376,17 @@ impl AppShell {
             .as_ref()
             .map(|account| (account.display_name.clone(), account.user_id.clone()))
             .unwrap_or_default();
+        let picture = self
+            .account
+            .as_ref()
+            .and_then(|account| account.avatar.as_ref());
 
         h_flex()
             .flex_shrink_0()
             .gap_2()
             .h(px(30.))
             .pl_2()
-            .child(avatar(&name, px(18.), true))
+            .child(self.media.avatar(picture, &name, px(18.), true))
             .child(
                 div()
                     .flex_shrink_0()
@@ -437,7 +448,10 @@ impl AppShell {
 
         let row = sidebar_row(ElementId::from(room.id.clone()), selected, palette)
             .on_click(cx.listener(move |this, _, _, cx| this.select_room(room_id.clone(), cx)))
-            .child(avatar(&room.name, px(18.), room.direct))
+            .child(
+                self.media
+                    .avatar(room.avatar.as_ref(), &room.name, px(18.), room.direct),
+            )
             .child(
                 div()
                     .flex_1()

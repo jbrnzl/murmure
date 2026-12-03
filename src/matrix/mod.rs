@@ -1,7 +1,10 @@
 mod auth;
+mod media;
 mod session;
 mod sync;
 mod verification;
+
+pub use media::MediaRequest;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -13,7 +16,7 @@ use matrix_sdk::ruma::events::room::message::RoomMessageEventContent;
 use matrix_sdk::ruma::{RoomId, UserId};
 use matrix_sdk::{Client, Room as SdkRoom, RoomMemberships, SessionChange};
 use matrix_sdk_ui::sync_service::SyncService;
-use matrix_sdk_ui::timeline::{AttachmentConfig, RoomExt as _, Timeline};
+use matrix_sdk_ui::timeline::{RoomExt as _, Timeline};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::JoinHandle;
 
@@ -51,6 +54,7 @@ pub enum Command {
     VerificationAnswer(Answer),
     Logout,
     SessionExpired,
+    FetchMedia(MediaRequest),
 }
 
 pub enum Event {
@@ -79,6 +83,11 @@ pub enum Event {
     Trust(Trust),
     Verifying(Verifying),
     Error(String),
+    Media {
+        uri: SharedString,
+        avatar: bool,
+        bytes: Option<Vec<u8>>,
+    },
 }
 
 #[derive(Clone)]
@@ -195,8 +204,9 @@ async fn run(
                     let events = events.clone();
                     tokio::spawn(async move {
                         let mime = mime_guess::from_path(&path).first_or_octet_stream();
+                        let config = media::attachment_config(&path, &mime);
                         let sent = timeline
-                            .send_attachment(path, mime, AttachmentConfig::default())
+                            .send_attachment(path, mime, config)
                             .use_send_queue()
                             .await;
                         if let Err(error) = sent {
@@ -329,6 +339,15 @@ async fn run(
                     Some("Your session has expired. Sign in again.".to_owned()),
                 );
             }
+            Command::FetchMedia(request) => {
+                if let Some(session) = &session {
+                    tokio::spawn(media::fetch(
+                        session.client.clone(),
+                        request,
+                        events.clone(),
+                    ));
+                }
+            }
         }
     }
 }
@@ -374,6 +393,7 @@ async fn try_start_session(
     let mut account = Account {
         user_id: user_id.to_string().into(),
         display_name: user_id.localpart().to_owned().into(),
+        avatar: None,
     };
     let _ = events.send(Event::SignedIn(account.clone()));
 
@@ -390,6 +410,10 @@ async fn try_start_session(
         async move {
             if let Ok(Some(name)) = client.account().get_display_name().await {
                 account.display_name = name.into();
+                let _ = events.send(Event::SignedIn(account.clone()));
+            }
+            if let Ok(Some(url)) = client.account().get_avatar_url().await {
+                account.avatar = Some(url.to_string().into());
                 let _ = events.send(Event::SignedIn(account));
             }
         }
@@ -486,6 +510,7 @@ async fn members(room: &SdkRoom) -> Result<Vec<Member>> {
         .map(|member| Member {
             name: member.name().to_owned().into(),
             user_id: member.user_id().to_string().into(),
+            avatar: member.avatar_url().map(|url| url.to_string().into()),
         })
         .collect();
     members.sort_by_cached_key(|member| member.name.to_lowercase());

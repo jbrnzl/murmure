@@ -8,8 +8,8 @@ use gpui_kit::{
     Window, black, div, ease_out_quint, prelude::*, px,
 };
 
+use super::media::Media;
 use super::shell::{AppShell, NewConversation, ToggleLayer};
-use super::widgets::avatar;
 use crate::matrix::Command;
 use crate::model::{Section, Trust};
 use crate::theme::Palette;
@@ -25,7 +25,10 @@ pub(super) enum LayerAction {
 }
 
 enum Lead {
-    Avatar { direct: bool },
+    Avatar {
+        direct: bool,
+        picture: Option<SharedString>,
+    },
     Icon(IconName),
 }
 
@@ -48,7 +51,7 @@ impl LayerRow {
         }
     }
 
-    fn into_item(self, palette: Palette) -> CommandItem {
+    fn into_item(self, palette: Palette, media: Media) -> CommandItem {
         let Self {
             lead,
             title,
@@ -58,7 +61,9 @@ impl LayerRow {
         } = self;
         CommandItem::new().label(title.clone()).child(move |_, _| {
             let lead = match &lead {
-                Lead::Avatar { direct } => avatar(&title, px(22.), *direct),
+                Lead::Avatar { direct, picture } => {
+                    media.avatar(picture.as_ref(), &title, px(22.), *direct)
+                }
                 Lead::Icon(icon) => div()
                     .flex()
                     .flex_shrink_0()
@@ -208,6 +213,7 @@ impl AppShell {
             .map(|room| LayerRow {
                 lead: Lead::Avatar {
                     direct: room.direct,
+                    picture: room.avatar.clone(),
                 },
                 title: room.name.clone(),
                 detail: (!room.subtitle.is_empty()).then(|| room.subtitle.clone()),
@@ -333,9 +339,10 @@ impl AppShell {
             });
         for (heading, rows) in sections {
             list = list.group(
-                CommandGroup::new()
-                    .label(heading)
-                    .items(rows.into_iter().map(|row| row.into_item(palette))),
+                CommandGroup::new().label(heading).items(
+                    rows.into_iter()
+                        .map(|row| row.into_item(palette, self.media.clone())),
+                ),
             );
         }
 

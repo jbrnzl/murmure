@@ -13,6 +13,7 @@ use gpui_kit::{
 };
 
 use super::layer::LayerAction;
+use super::media::Media;
 use super::sidebar::ResizeSidebar;
 use super::toast::Toast;
 use super::verify::VerifyUi;
@@ -64,6 +65,7 @@ pub struct AppShell {
     pub(super) layer_actions: Vec<Vec<LayerAction>>,
     pub(super) info_open: bool,
     pub(super) members: Vec<Member>,
+    pub(super) media: Media,
     pub(super) homeserver: Entity<InputState>,
     pub(super) username: Entity<InputState>,
     pub(super) password: Entity<InputState>,
@@ -146,6 +148,7 @@ impl AppShell {
         ];
 
         let (matrix, mut events) = Matrix::start();
+        let media = Media::new(matrix.clone());
         let pump = cx.spawn_in(window, async move |this, cx| {
             while let Some(event) = events.recv().await {
                 let handled =
@@ -174,6 +177,7 @@ impl AppShell {
             layer_actions: Vec::new(),
             info_open: false,
             members: Vec::new(),
+            media,
             homeserver,
             username,
             password,
@@ -206,6 +210,7 @@ impl AppShell {
                 self.spaces.clear();
                 self.active_space = None;
                 self.close_timeline(cx);
+                self.media.clear(window, cx);
             }
             Event::SigningIn { browser } => {
                 self.phase = Phase::SigningIn { browser };
@@ -247,6 +252,9 @@ impl AppShell {
             Event::Error(message) => {
                 self.loading_older = false;
                 self.show_toast(message, true, cx);
+            }
+            Event::Media { uri, avatar, bytes } => {
+                self.media_loaded(uri, avatar, bytes, window, cx);
             }
         }
         cx.notify();
