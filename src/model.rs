@@ -120,8 +120,40 @@ pub struct Message {
 
 impl Message {
     pub fn excerpt(&self) -> SharedString {
-        excerpt(&self.body)
+        match &self.html {
+            Some(html) => excerpt(&plain_text(html)),
+            None => excerpt(&self.body),
+        }
     }
+}
+
+pub fn plain_text(html: &str) -> String {
+    const INLINE: [&str; 14] = [
+        "a", "b", "strong", "i", "em", "u", "s", "del", "strike", "code", "span", "font", "sub",
+        "sup",
+    ];
+    let mut text = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some((before, tag)) = rest.split_once('<') {
+        text.push_str(before);
+        let (tag, after) = tag.split_once('>').unwrap_or((tag, ""));
+        let name = tag.trim_start_matches('/');
+        let name = name
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .next()
+            .unwrap_or_default();
+        if !INLINE.contains(&name) {
+            text.push('\n');
+        }
+        rest = after;
+    }
+    text.push_str(rest);
+    text.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&nbsp;", " ")
+        .replace("&amp;", "&")
 }
 
 pub fn excerpt(body: &str) -> SharedString {

@@ -25,7 +25,9 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use super::invites::{self, DirectInvites};
 use super::{Event, MediaRequest, html};
-use crate::model::{ImagePreview, Message, Quote, Reaction, Room, Row, Section, Space, excerpt};
+use crate::model::{
+    ImagePreview, Message, Quote, Reaction, Room, Row, Section, Space, excerpt, plain_text,
+};
 
 const ROOM_LIST_PAGE: usize = 10_000;
 const MAX_UNSCALED_IMAGE: u64 = 4 << 20;
@@ -351,6 +353,15 @@ fn message_html(message: &TimelineMessage) -> Option<String> {
     }
 }
 
+fn quoted_text(content: &MsgLikeContent) -> Option<String> {
+    if let MsgLikeKind::Message(message) = &content.kind
+        && let Some(html) = message_html(message)
+    {
+        return Some(plain_text(&html));
+    }
+    event_body(content).map(|(body, _)| body)
+}
+
 fn quote(content: &MsgLikeContent) -> Option<Quote> {
     let reply = content.in_reply_to.as_ref()?;
     let placeholder = |text: &'static str| Quote {
@@ -361,10 +372,10 @@ fn quote(content: &MsgLikeContent) -> Option<Quote> {
         TimelineDetails::Ready(event) => Quote {
             sender: profile_name(&event.sender_profile, &event.sender).into(),
             excerpt: match &event.content {
-                TimelineItemContent::MsgLike(content) => event_body(content),
+                TimelineItemContent::MsgLike(content) => quoted_text(content),
                 _ => None,
             }
-            .map_or("Message".into(), |(body, _)| excerpt(&body)),
+            .map_or("Message".into(), |text| excerpt(&text)),
         },
         TimelineDetails::Error(_) => placeholder("Message unavailable"),
         _ => placeholder("Loading…"),
