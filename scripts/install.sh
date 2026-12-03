@@ -11,9 +11,20 @@ if [ -n "$(git status --porcelain)" ]; then
 fi
 
 APP="/Applications/Murmure.app"
+STAGED="target/release/Murmure.app"
+IDENTITY="Developer ID Application: Johann Bournazel (8U28828DZ7)"
 
 cargo build --release --features prod
-make_bundle target/release/murmure "$APP" app.murmure.Murmure Murmure
-# The hardened runtime keeps other processes from attaching to the app or injecting code into it.
-codesign --force --options runtime --sign - "$APP"
+rm -rf "$STAGED"
+make_bundle target/release/murmure "$STAGED" app.murmure.Murmure Murmure
+# A fixed identity lets the keychain treat every build as the same app. The hardened
+# runtime keeps other processes from attaching to the app or injecting code into it.
+codesign --force --options runtime --timestamp=none --sign "$IDENTITY" "$STAGED"
+# Swapped in whole, so a running copy keeps the files it started from.
+rm -rf "$APP.old"
+if [ -e "$APP" ]; then
+  mv "$APP" "$APP.old"
+fi
+mv "$STAGED" "$APP"
+rm -rf "$APP.old"
 echo "Installed $(git rev-parse --short HEAD) in $APP"
