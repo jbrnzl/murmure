@@ -3,22 +3,25 @@ use std::sync::Arc;
 
 use futures_util::{StreamExt as _, pin_mut};
 use gpui_kit::SharedString;
-use matrix_sdk::Room as SdkRoom;
 use matrix_sdk::deserialized_responses::SyncOrStrippedState;
 use matrix_sdk::ruma::events::SyncStateEvent;
 use matrix_sdk::ruma::events::room::MediaSource;
 use matrix_sdk::ruma::events::room::message::{ImageMessageEventContent, MessageType};
 use matrix_sdk::ruma::events::space::child::SpaceChildEventContent;
 use matrix_sdk::ruma::{MilliSecondsSinceUnixEpoch, OwnedRoomId, RoomId};
+use matrix_sdk::{Room as SdkRoom, RoomState};
 use matrix_sdk_ui::RoomListService;
 use matrix_sdk_ui::eyeball_im::Vector;
-use matrix_sdk_ui::room_list_service::filters::new_filter_joined;
+use matrix_sdk_ui::room_list_service::filters::{
+    new_filter_any, new_filter_invite, new_filter_joined,
+};
 use matrix_sdk_ui::timeline::{
     EventTimelineItem, MsgLikeKind, Timeline, TimelineDetails, TimelineItem, TimelineItemContent,
     TimelineItemKind, VirtualTimelineItem,
 };
 use tokio::sync::mpsc::UnboundedSender;
 
+use super::invites::{self, DirectInvites};
 use super::{Event, MediaRequest};
 use crate::model::{ImagePreview, Message, Room, Row, Section, Space};
 
@@ -34,25 +37,36 @@ pub async fn watch_rooms(service: Arc<RoomListService>, events: UnboundedSender<
         }
     };
     let (stream, controller) = room_list.entries_with_dynamic_adapters(ROOM_LIST_PAGE);
-    controller.set_filter(Box::new(new_filter_joined()));
+    controller.set_filter(Box::new(new_filter_any(vec![
+        Box::new(new_filter_joined()),
+        Box::new(new_filter_invite()),
+    ])));
     pin_mut!(stream);
 
     let mut items = Vector::new();
+    let mut direct_invites = DirectInvites::default();
     while let Some(diffs) = stream.next().await {
         for diff in diffs {
             diff.apply(&mut items);
         }
         let mut rooms = Vec::with_capacity(items.len());
         let mut space_rooms = Vec::new();
+        let mut invitations = Vec::new();
         for item in &items {
-            if item.is_space() {
+            if item.state() == RoomState::Invited {
+                let invitation = invites::summary(item).await;
+                direct_invites.note(item, &invitation);
+                invitations.push(invitation);
+            } else if item.is_space() {
                 space_rooms.push(&**item);
             } else {
-                rooms.push(room_summary(item).await);
+                rooms.push(direct_invites.keep(item, room_summary(item).await));
             }
         }
         let spaces = spaces(&space_rooms).await;
-        if events.send(Event::Rooms { rooms, spaces }).is_err() {
+        if events.send(Event::Rooms { rooms, spaces }).is_err()
+            || events.send(Event::Invitations(invitations)).is_err()
+        {
             break;
         }
     }

@@ -1,4 +1,5 @@
 mod auth;
+mod invites;
 mod media;
 mod session;
 mod sync;
@@ -21,7 +22,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::JoinHandle;
 
 use crate::flavor;
-use crate::model::{Account, Member, Room, Row, Space, Trust, Verifying};
+use crate::model::{Account, Invitation, Member, Room, Row, Space, Trust, Verifying};
 
 pub use verification::Answer;
 
@@ -55,6 +56,10 @@ pub enum Command {
     Logout,
     SessionExpired,
     FetchMedia(MediaRequest),
+    AnswerInvite {
+        room_id: SharedString,
+        accept: bool,
+    },
 }
 
 pub enum Event {
@@ -88,6 +93,8 @@ pub enum Event {
         avatar: bool,
         bytes: Option<Vec<u8>>,
     },
+    Invitations(Vec<Invitation>),
+    InviteFailed(SharedString),
 }
 
 #[derive(Clone)]
@@ -344,6 +351,16 @@ async fn run(
                     tokio::spawn(media::fetch(
                         session.client.clone(),
                         request,
+                        events.clone(),
+                    ));
+                }
+            }
+            Command::AnswerInvite { room_id, accept } => {
+                if let Some(session) = &session {
+                    tokio::spawn(invites::answer(
+                        session.client.clone(),
+                        room_id,
+                        accept,
                         events.clone(),
                     ));
                 }

@@ -35,14 +35,21 @@ impl AppShell {
             ])
             .overflow_hidden();
 
-        let Some(room) = self.room().cloned() else {
+        let invitation = self.invitation().cloned();
+        let Some(room) = self.room().cloned().filter(|_| invitation.is_none()) else {
+            let body = match &invitation {
+                Some(invitation) => self
+                    .render_invitation(invitation, &palette, cx)
+                    .into_any_element(),
+                None => empty_state(&palette).into_any_element(),
+            };
             return sheet
                 .child(
                     self.drag_region("sheet-top", cx)
                         .flex_shrink_0()
                         .h(HEADER_HEIGHT),
                 )
-                .child(empty_state(&palette));
+                .child(body);
         };
 
         let rows = self.rows.clone();

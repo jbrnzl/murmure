@@ -131,6 +131,14 @@ call("PUT", "/_matrix/client/v3/user/@alice:localhost/account_data/m.direct",
      {"@bob:localhost": [direct]}, alice)
 send(bob, direct, "Are you free for a quick call this afternoon?")
 
+carol = login("carol")
+call("POST", "/_matrix/client/v3/createRoom", {"name": "Reading club", "topic": "One book a month, no spoilers",
+     "preset": "private_chat", "invite": ["@alice:localhost"]}, carol)
+call("POST", "/_matrix/client/v3/createRoom",
+     {"preset": "trusted_private_chat", "is_direct": True, "invite": ["@alice:localhost"]}, carol)
+# Verification is tested with carol's sessions, so the seed leaves none behind.
+call("POST", "/_matrix/client/v3/logout", {}, carol)
+
 def space(name, children):
     space_id = call("POST", "/_matrix/client/v3/createRoom",
         {"name": name, "preset": "private_chat", "creation_content": {"type": "m.space"}}, alice)["room_id"]
