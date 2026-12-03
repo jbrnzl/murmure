@@ -33,7 +33,7 @@ EOF
   done
   curl -fs "$URL/health" >/dev/null || { echo "Synapse did not start" >&2; exit 1; }
 
-  for user in alice bob; do
+  for user in alice bob carol; do
     docker exec "$NAME" register_new_matrix_user -c /data/homeserver.yaml \
       -u "$user" -p "$PASSWORD" --no-admin "$URL" >/dev/null 2>&1 || true
   done

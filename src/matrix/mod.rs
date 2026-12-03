@@ -2,20 +2,22 @@ mod auth;
 mod session;
 mod sync;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
 use gpui_kit::SharedString;
-use matrix_sdk::ruma::RoomId;
 use matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType;
 use matrix_sdk::ruma::events::room::message::RoomMessageEventContent;
-use matrix_sdk::{Client, SessionChange};
+use matrix_sdk::ruma::{RoomId, UserId};
+use matrix_sdk::{Client, Room as SdkRoom, RoomMemberships, SessionChange};
 use matrix_sdk_ui::sync_service::SyncService;
-use matrix_sdk_ui::timeline::{RoomExt as _, Timeline};
+use matrix_sdk_ui::timeline::{AttachmentConfig, RoomExt as _, Timeline};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::JoinHandle;
 
-use crate::model::{Account, Room, Row};
+use crate::flavor;
+use crate::model::{Account, Member, Room, Row};
 
 const OLDER_BATCH: u16 = 40;
 
@@ -31,7 +33,10 @@ pub enum Command {
     CancelLogin,
     OpenRoom(SharedString),
     Send(String),
+    SendFile(PathBuf),
     LoadOlder,
+    LoadMembers,
+    StartChat(String),
     Logout,
     SessionExpired,
 }
@@ -50,6 +55,11 @@ pub enum Event {
         room_id: SharedString,
         rows: Vec<Row>,
     },
+    Members {
+        room_id: SharedString,
+        members: Vec<Member>,
+    },
+    ChatStarted(SharedString),
     Error(String),
 }
 
@@ -105,7 +115,7 @@ async fn run(
 ) {
     let mut session = None;
 
-    match session::restore().await {
+    match initial_client().await {
         Ok(Some(client)) => session = start_session(client, &command_tx, &events).await,
         Ok(None) => signed_out(&events, None),
         Err(error) => signed_out(&events, Some(format!("{error:#}"))),
@@ -161,6 +171,52 @@ async fn run(
                     let _ = events.send(Event::Error(format!("Could not send: {error}")));
                 }
             }
+            Command::SendFile(path) => {
+                if let Some(timeline) = session.as_ref().and_then(|s| s.timeline.clone()) {
+                    let events = events.clone();
+                    tokio::spawn(async move {
+                        let mime = mime_guess::from_path(&path).first_or_octet_stream();
+                        let sent = timeline
+                            .send_attachment(path, mime, AttachmentConfig::default())
+                            .use_send_queue()
+                            .await;
+                        if let Err(error) = sent {
+                            let _ = events
+                                .send(Event::Error(format!("Could not send the file: {error}")));
+                        }
+                    });
+                }
+            }
+            Command::LoadMembers => {
+                if let Some(timeline) = session.as_ref().and_then(|s| s.timeline.clone()) {
+                    let events = events.clone();
+                    tokio::spawn(async move {
+                        let room = timeline.room();
+                        let _ = events.send(match members(room).await {
+                            Ok(members) => Event::Members {
+                                room_id: room.room_id().to_string().into(),
+                                members,
+                            },
+                            Err(error) => {
+                                Event::Error(format!("Could not load members: {error:#}"))
+                            }
+                        });
+                    });
+                }
+            }
+            Command::StartChat(user_id) => {
+                if let Some(session) = &session {
+                    let (client, events) = (session.client.clone(), events.clone());
+                    tokio::spawn(async move {
+                        let _ = events.send(match start_chat(&client, &user_id).await {
+                            Ok(room_id) => Event::ChatStarted(room_id),
+                            Err(error) => {
+                                Event::Error(format!("Could not start the conversation: {error:#}"))
+                            }
+                        });
+                    });
+                }
+            }
             Command::LoadOlder => {
                 if let Some(timeline) = session.as_ref().and_then(|s| s.timeline.clone()) {
                     let events = events.clone();
@@ -191,6 +247,20 @@ async fn run(
             }
         }
     }
+}
+
+async fn initial_client() -> Result<Option<Client>> {
+    // Lets scripts/dev-app.sh sign a test account in without going through the form.
+    if !flavor::PROD
+        && let (Ok(user), Ok(password)) = (
+            std::env::var("MURMURE_DEV_LOGIN"),
+            std::env::var("MURMURE_DEV_PASSWORD"),
+        )
+    {
+        let client = auth::login_password(flavor::DEFAULT_HOMESERVER, &user, &password).await?;
+        return Ok(Some(client));
+    }
+    session::restore().await
 }
 
 fn signed_out(events: &UnboundedSender<Event>, error: Option<String>) {
@@ -306,4 +376,31 @@ async fn open_room(
         let _ = timeline.mark_as_read(ReceiptType::Read).await;
     });
     Ok(())
+}
+
+async fn members(room: &SdkRoom) -> Result<Vec<Member>> {
+    let mut members: Vec<_> = room
+        .members(RoomMemberships::JOIN)
+        .await?
+        .iter()
+        .map(|member| Member {
+            name: member.name().to_owned().into(),
+            user_id: member.user_id().to_string().into(),
+        })
+        .collect();
+    members.sort_by_cached_key(|member| member.name.to_lowercase());
+    Ok(members)
+}
+
+async fn start_chat(client: &Client, user_id: &str) -> Result<SharedString> {
+    let user_id = UserId::parse(user_id).context("enter a Matrix ID like @name:server")?;
+    anyhow::ensure!(
+        client.user_id() != Some(&*user_id),
+        "that is your own Matrix ID"
+    );
+    let room = match client.get_dm_room(&user_id) {
+        Some(room) => room,
+        None => client.create_dm(&user_id).await?,
+    };
+    Ok(room.room_id().to_string().into())
 }

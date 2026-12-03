@@ -1,10 +1,17 @@
+use std::net::IpAddr;
 use std::path::PathBuf;
 
-use anyhow::{Context as _, Result, bail};
+use anyhow::{Context as _, Result, bail, ensure};
 use matrix_sdk::authentication::matrix::MatrixSession;
 use matrix_sdk::authentication::oauth::OAuthSession;
+use matrix_sdk::reqwest::Url;
 use matrix_sdk::{AuthSession, Client};
 use serde::{Deserialize, Serialize};
+
+use crate::flavor;
+
+const SESSION: &str = "session";
+const STORE_KEY: &str = "store-key";
 
 #[derive(Serialize, Deserialize)]
 struct StoredSession {
@@ -19,26 +26,75 @@ enum StoredAuth {
     OAuth(OAuthSession),
 }
 
-fn data_dir() -> Result<PathBuf> {
-    if let Some(dir) = std::env::var_os("MURMURE_DATA_DIR") {
-        return Ok(PathBuf::from(dir));
-    }
+fn store_dir() -> Result<PathBuf> {
     Ok(dirs::data_dir()
         .context("no data directory on this platform")?
-        .join("murmure"))
+        .join(flavor::DATA_DIR)
+        .join("store"))
 }
 
-fn session_file() -> Result<PathBuf> {
-    Ok(data_dir()?.join("session.json"))
+fn secret(name: &str) -> Result<keyring::Entry> {
+    keyring::Entry::new(flavor::APP_ID, name).context("the system keychain is unavailable")
+}
+
+fn read_secret(name: &str) -> Result<Option<String>> {
+    match secret(name)?.get_password() {
+        Ok(value) => Ok(Some(value)),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(error) => Err(error).context("could not read from the system keychain"),
+    }
+}
+
+fn delete_secret(name: &str) -> Result<()> {
+    match secret(name)?.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(error) => Err(error).context("could not remove from the system keychain"),
+    }
+}
+
+fn write_secret(name: &str, value: &str) -> Result<()> {
+    // macOS refuses to update an item written by an earlier build of the app, but lets it go.
+    delete_secret(name)?;
+    secret(name)?
+        .set_password(value)
+        .context("could not write to the system keychain")
+}
+
+fn store_key() -> Result<String> {
+    if let Some(key) = read_secret(STORE_KEY)? {
+        return Ok(key);
+    }
+    let key: String = rand::random::<[u8; 32]>()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    write_secret(STORE_KEY, &key)?;
+    Ok(key)
+}
+
+fn is_local(homeserver: &Url) -> bool {
+    homeserver.host_str().is_some_and(|host| {
+        host == "localhost"
+            || host.ends_with(".localhost")
+            || host
+                .trim_matches(['[', ']'])
+                .parse::<IpAddr>()
+                .is_ok_and(|ip| ip.is_loopback())
+    })
 }
 
 async fn build_client(homeserver: &str) -> Result<Client> {
     let client = Client::builder()
         .server_name_or_homeserver_url(homeserver)
-        .sqlite_store(data_dir()?.join("store"), None)
+        .sqlite_store(store_dir()?, Some(&store_key()?))
         .handle_refresh_tokens()
         .build()
         .await?;
+    // The dev build is the one automation drives, so it must never hold a real account.
+    ensure!(
+        flavor::PROD || is_local(&client.homeserver()),
+        "the dev build only signs in to a homeserver on this machine"
+    );
     Ok(client)
 }
 
@@ -50,12 +106,11 @@ pub async fn new_client(homeserver: &str) -> Result<Client> {
 }
 
 pub async fn restore() -> Result<Option<Client>> {
-    let path = session_file()?;
-    if !path.exists() {
+    let Some(stored) = read_secret(SESSION)? else {
         return Ok(None);
-    }
-    let stored: StoredSession = serde_json::from_slice(&std::fs::read(&path)?)
-        .context("the saved session is unreadable")?;
+    };
+    let stored: StoredSession =
+        serde_json::from_str(&stored).context("the saved session is unreadable")?;
     let client = build_client(&stored.homeserver).await?;
     match stored.auth {
         StoredAuth::Matrix(session) => client.restore_session(session).await?,
@@ -74,41 +129,14 @@ pub fn save(client: &Client) -> Result<()> {
         homeserver: client.homeserver().to_string(),
         auth,
     };
-    let path = session_file()?;
-    std::fs::create_dir_all(data_dir()?)?;
-    write_private(&path, &serde_json::to_vec_pretty(&stored)?)?;
-    Ok(())
+    write_secret(SESSION, &serde_json::to_string(&stored)?)
 }
 
 pub fn clear() -> Result<()> {
-    let dir = data_dir()?;
-    for path in [dir.join("session.json"), dir.join("store")] {
-        if path.is_dir() {
-            std::fs::remove_dir_all(&path)?;
-        } else if path.exists() {
-            std::fs::remove_file(&path)?;
-        }
+    let store = store_dir()?;
+    if store.exists() {
+        std::fs::remove_dir_all(&store)?;
     }
-    Ok(())
-}
-
-#[cfg(unix)]
-fn write_private(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
-    use std::io::Write as _;
-    use std::os::unix::fs::OpenOptionsExt as _;
-
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(path)?;
-    file.write_all(bytes)?;
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn write_private(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
-    std::fs::write(path, bytes)?;
-    Ok(())
+    delete_secret(SESSION)?;
+    delete_secret(STORE_KEY)
 }

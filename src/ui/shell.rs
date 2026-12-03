@@ -1,15 +1,18 @@
+use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
+use gpui_kit::component::input::{Input, InputEvent, InputState, TextareaState};
 use gpui_kit::component::message_scroller::MessageScrollerState;
 use gpui_kit::component::{InteractiveElementExt as _, WindowExt as _};
 use gpui_kit::{
-    Context, Div, Entity, ListOffset, MouseButton, MouseMoveEvent, SharedString, Stateful,
-    Subscription, Task, Window, WindowControlArea, div, prelude::*, px,
+    Context, Div, Entity, Focusable as _, ListOffset, MouseButton, MouseMoveEvent,
+    PathPromptOptions, SharedString, Stateful, Subscription, Task, Window, WindowControlArea, div,
+    prelude::*, px,
 };
 
+use crate::flavor;
 use crate::matrix::{Command, Event, Matrix};
-use crate::model::{Account, Room, Row};
+use crate::model::{Account, Member, Room, Row};
 use crate::theme::{self, HEADER_HEIGHT, Palette};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -30,6 +33,11 @@ pub struct AppShell {
     pub(super) rows: Rc<Vec<Row>>,
     pub(super) loading_older: bool,
     timeline_loaded: bool,
+    pub(super) filtering: bool,
+    pub(super) filter: Entity<InputState>,
+    new_chat: Entity<InputState>,
+    pub(super) info_open: bool,
+    pub(super) members: Vec<Member>,
     pub(super) homeserver: Entity<InputState>,
     pub(super) username: Entity<InputState>,
     pub(super) password: Entity<InputState>,
@@ -46,8 +54,8 @@ impl AppShell {
 
         let homeserver = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("matrix.org")
-                .default_value("matrix.org")
+                .placeholder(flavor::DEFAULT_HOMESERVER)
+                .default_value(flavor::DEFAULT_HOMESERVER)
         });
         let username = cx.new(|cx| InputState::new(window, cx).placeholder("Username"));
         let password = cx.new(|cx| {
@@ -62,6 +70,8 @@ impl AppShell {
                 .placeholder("Write a message…")
         });
         let scroller = cx.new(|cx| MessageScrollerState::new(0, cx));
+        let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter conversations"));
+        let new_chat = cx.new(|cx| InputState::new(window, cx).placeholder("@name:server"));
 
         let submit_login = |this: &mut Self,
                             _: &_,
@@ -84,6 +94,11 @@ impl AppShell {
                     _ => {}
                 },
             ),
+            cx.subscribe(&filter, |_, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            }),
             cx.observe(&scroller, |_, _, cx| cx.notify()),
             cx.observe_window_appearance(window, |_, window, cx| theme::sync(window, cx)),
         ];
@@ -109,6 +124,11 @@ impl AppShell {
             rows: Rc::new(Vec::new()),
             loading_older: false,
             timeline_loaded: false,
+            filtering: false,
+            filter,
+            new_chat,
+            info_open: false,
+            members: Vec::new(),
             homeserver,
             username,
             password,
@@ -146,6 +166,12 @@ impl AppShell {
                     self.apply_rows(rows, cx);
                 }
             }
+            Event::Members { room_id, members } => {
+                if self.selected.as_ref() == Some(&room_id) {
+                    self.members = members;
+                }
+            }
+            Event::ChatStarted(room_id) => self.select_room(room_id, cx),
             Event::Error(message) => {
                 self.loading_older = false;
                 window.push_notification(message, cx);
@@ -192,7 +218,90 @@ impl AppShell {
         self.close_timeline(cx);
         self.selected = Some(room_id.clone());
         self.matrix.send(Command::OpenRoom(room_id));
+        if self.info_open {
+            self.matrix.send(Command::LoadMembers);
+        }
         cx.notify();
+    }
+
+    pub(super) fn toggle_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.filtering = !self.filtering;
+        if self.filtering {
+            self.filter.focus_handle(cx).focus(window, cx);
+        } else {
+            self.filter
+                .update(cx, |state, cx| state.set_value("", window, cx));
+        }
+        cx.notify();
+    }
+
+    pub(super) fn toggle_info(&mut self, cx: &mut Context<Self>) {
+        self.info_open = !self.info_open;
+        if self.info_open {
+            self.matrix.send(Command::LoadMembers);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn open_new_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.new_chat
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        let input = self.new_chat.clone();
+        let shell = cx.weak_entity();
+        let surface = Palette::of(cx).surface;
+        let focus_input = Cell::new(true);
+        window.open_alert_dialog(cx, move |alert, window, cx| {
+            if focus_input.replace(false) {
+                input.focus_handle(cx).focus(window, cx);
+            }
+            let shell = shell.clone();
+            alert
+                .bg(surface)
+                .title("New conversation")
+                .description("Enter the Matrix ID of the person you want to message.")
+                .child(Input::new(&input))
+                .confirm()
+                .ok_text("Start")
+                .on_ok(move |_, _, cx| {
+                    shell
+                        .update(cx, |this, cx| this.start_chat(cx))
+                        .unwrap_or(true)
+                })
+        });
+    }
+
+    fn start_chat(&mut self, cx: &mut Context<Self>) -> bool {
+        let user_id = self.new_chat.read(cx).value().trim().to_string();
+        if user_id.is_empty() {
+            return false;
+        }
+        self.matrix.send(Command::StartChat(user_id));
+        true
+    }
+
+    pub(super) fn attach(&mut self, cx: &mut Context<Self>) {
+        let Some(room_id) = self.selected.clone() else {
+            return;
+        };
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some("Send".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, _| {
+                if this.selected.as_ref() == Some(&room_id) {
+                    for path in paths {
+                        this.matrix.send(Command::SendFile(path));
+                    }
+                }
+            });
+        })
+        .detach();
     }
 
     fn close_timeline(&mut self, cx: &mut Context<Self>) {
@@ -200,6 +309,7 @@ impl AppShell {
         self.rows = Rc::new(Vec::new());
         self.timeline_loaded = false;
         self.loading_older = false;
+        self.members.clear();
         self.scroller.update(cx, |state, cx| state.reset(0, cx));
     }
 

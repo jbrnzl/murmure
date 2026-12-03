@@ -9,7 +9,7 @@ use gpui_kit::{
 
 use super::shell::AppShell;
 use super::widgets::{avatar, icon_button};
-use crate::model::{Message, Room, Row};
+use crate::model::{Member, Message, Room, Row};
 use crate::theme::{CARD_INSET, CARD_RADIUS, HEADER_HEIGHT, Palette};
 
 impl AppShell {
@@ -61,17 +61,33 @@ impl AppShell {
             .into_any_element()
         };
 
+        let info_open = self.info_open;
+        let selected = palette.selected;
         card.child(
             header(&palette).child(room_title(&room, &palette)).child(
-                h_flex()
-                    .gap_0p5()
-                    .pr_3()
-                    .child(icon_button("room-search", IconName::Search, &palette))
-                    .child(icon_button("room-info", IconName::PanelRight, &palette)),
+                div().pr_3().child(
+                    icon_button("room-info", IconName::PanelRight, &palette)
+                        .when(info_open, |this| this.bg(selected))
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_info(cx))),
+                ),
             ),
         )
-        .child(timeline)
-        .child(self.render_composer(&palette, cx))
+        .child(
+            h_flex()
+                .flex_1()
+                .min_h_0()
+                .items_stretch()
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(timeline)
+                        .child(self.render_composer(&palette, cx)),
+                )
+                .when(info_open, |this| {
+                    this.child(room_info(&room, &self.members, &palette))
+                }),
+        )
     }
 
     fn render_composer(
@@ -91,7 +107,10 @@ impl AppShell {
                 .bg(palette.field)
                 .border_1()
                 .border_color(palette.surface_border)
-                .child(icon_button("attach", IconName::Plus, palette))
+                .child(
+                    icon_button("attach", IconName::Plus, palette)
+                        .on_click(cx.listener(|this, _, _, cx| this.attach(cx))),
+                )
                 .child(
                     div()
                         .flex_1()
@@ -166,6 +185,91 @@ fn room_title(room: &Room, palette: &Palette) -> impl IntoElement + use<> {
                         .child(room.subtitle.clone()),
                 ),
         )
+}
+
+const SHOWN_MEMBERS: usize = 200;
+
+fn room_info(room: &Room, members: &[Member], palette: &Palette) -> impl IntoElement + use<> {
+    let hidden = members.len().saturating_sub(SHOWN_MEMBERS);
+    let label = |text: String| {
+        div()
+            .pt_4()
+            .pb_1()
+            .text_size(px(11.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(palette.text_faint)
+            .child(text)
+    };
+
+    v_flex()
+        .id("room-info-panel")
+        .w(px(248.))
+        .flex_shrink_0()
+        .overflow_y_scroll()
+        .border_l_1()
+        .border_color(palette.separator)
+        .px_4()
+        .py_5()
+        .child(
+            v_flex()
+                .items_center()
+                .gap_2()
+                .child(avatar(&room.name, px(56.), room.direct))
+                .child(
+                    div()
+                        .text_size(px(15.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(room.name.clone()),
+                )
+                .child(
+                    div()
+                        .text_color(palette.text_muted)
+                        .child(room.subtitle.clone()),
+                ),
+        )
+        .child(label("Security".to_owned()))
+        .child(
+            h_flex()
+                .gap_2()
+                .text_color(palette.text_muted)
+                .child(Icon::new(IconName::Lock).size_3p5())
+                .child(if room.encrypted {
+                    "End-to-end encrypted"
+                } else {
+                    "Not encrypted"
+                }),
+        )
+        .child(label(if members.is_empty() {
+            "Members".to_owned()
+        } else {
+            format!("Members · {}", members.len())
+        }))
+        .children(members.iter().take(SHOWN_MEMBERS).map(|member| {
+            h_flex()
+                .gap_2()
+                .py_1()
+                .child(avatar(&member.name, px(22.), true))
+                .child(
+                    v_flex()
+                        .min_w_0()
+                        .child(div().truncate().child(member.name.clone()))
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(11.))
+                                .text_color(palette.text_faint)
+                                .child(member.user_id.clone()),
+                        ),
+                )
+        }))
+        .when(hidden > 0, |this| {
+            this.child(
+                div()
+                    .pt_1()
+                    .text_color(palette.text_faint)
+                    .child(format!("and {hidden} more")),
+            )
+        })
 }
 
 fn placeholder(text: &'static str, palette: &Palette) -> impl IntoElement + use<> {
@@ -247,7 +351,29 @@ fn render_message(
             this.italic().text_color(palette.text_muted)
         })
         .when(message.pending, |this| this.opacity(0.55))
-        .child(message.body.clone());
+        .map(|this| {
+            if message.file {
+                this.flex().child(
+                    h_flex()
+                        .my_0p5()
+                        .gap_1p5()
+                        .px_2()
+                        .py_1()
+                        .rounded(px(8.))
+                        .bg(palette.field)
+                        .border_1()
+                        .border_color(palette.separator)
+                        .child(
+                            Icon::new(IconName::Paperclip)
+                                .size_3p5()
+                                .text_color(palette.text_muted),
+                        )
+                        .child(div().min_w_0().truncate().child(message.body.clone())),
+                )
+            } else {
+                this.child(message.body.clone())
+            }
+        });
 
     h_flex()
         .items_start()

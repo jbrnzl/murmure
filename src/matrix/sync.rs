@@ -4,6 +4,7 @@ use futures_util::{StreamExt as _, pin_mut};
 use gpui_kit::SharedString;
 use matrix_sdk::Room as SdkRoom;
 use matrix_sdk::ruma::MilliSecondsSinceUnixEpoch;
+use matrix_sdk::ruma::events::room::message::MessageType;
 use matrix_sdk_ui::RoomListService;
 use matrix_sdk_ui::eyeball_im::Vector;
 use matrix_sdk_ui::room_list_service::filters::new_filter_joined;
@@ -124,7 +125,7 @@ fn timeline_rows(items: &Vector<Arc<TimelineItem>>) -> Vec<Row> {
             TimelineItemKind::Virtual(_) => continue,
             TimelineItemKind::Event(event) => event,
         };
-        let Some((body, notice)) = event_body(event) else {
+        let Some((body, kind)) = event_body(event) else {
             continue;
         };
         let day = local_time(event.timestamp()).map(|time| time.date());
@@ -145,7 +146,8 @@ fn timeline_rows(items: &Vector<Arc<TimelineItem>>) -> Vec<Row> {
                 sender: sender_name(event).into(),
                 body: body.into(),
                 time: time_label(event.timestamp()).into(),
-                notice,
+                notice: kind == Kind::Notice,
+                file: kind == Kind::File,
                 pending: event.is_local_echo(),
             },
         });
@@ -157,18 +159,33 @@ fn timeline_rows(items: &Vector<Arc<TimelineItem>>) -> Vec<Row> {
     rows
 }
 
-fn event_body(event: &EventTimelineItem) -> Option<(String, bool)> {
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Text,
+    File,
+    Notice,
+}
+
+fn event_body(event: &EventTimelineItem) -> Option<(String, Kind)> {
     let TimelineItemContent::MsgLike(content) = event.content() else {
         return None;
     };
+    let notice = |text: &str| Some((text.to_owned(), Kind::Notice));
     match &content.kind {
-        MsgLikeKind::Message(message) => Some((message.body().to_owned(), false)),
-        MsgLikeKind::Redacted => Some(("Message deleted".to_owned(), true)),
-        MsgLikeKind::UnableToDecrypt(_) => {
-            Some(("Unable to decrypt this message".to_owned(), true))
+        MsgLikeKind::Message(message) => {
+            let kind = match message.msgtype() {
+                MessageType::File(_)
+                | MessageType::Image(_)
+                | MessageType::Audio(_)
+                | MessageType::Video(_) => Kind::File,
+                _ => Kind::Text,
+            };
+            Some((message.body().to_owned(), kind))
         }
-        MsgLikeKind::Sticker(_) => Some(("Sticker".to_owned(), true)),
-        MsgLikeKind::Poll(_) => Some(("Poll".to_owned(), true)),
+        MsgLikeKind::Redacted => notice("Message deleted"),
+        MsgLikeKind::UnableToDecrypt(_) => notice("Unable to decrypt this message"),
+        MsgLikeKind::Sticker(_) => notice("Sticker"),
+        MsgLikeKind::Poll(_) => notice("Poll"),
         _ => None,
     }
 }

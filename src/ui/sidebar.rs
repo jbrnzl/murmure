@@ -1,5 +1,6 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::ButtonVariant;
+use gpui_kit::component::input::Input;
 use gpui_kit::component::{Icon, WindowExt as _, h_flex, v_flex};
 use gpui_kit::{Context, ElementId, FontWeight, Window, div, prelude::*, px};
 
@@ -16,6 +17,18 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let palette = Palette::of(cx);
+        let query = self.filter.read(cx).value().trim().to_lowercase();
+        let matches = |room: &Room| query.is_empty() || room.name.to_lowercase().contains(&query);
+        let sections: Vec<_> = Section::ALL
+            .into_iter()
+            .filter(|section| {
+                self.rooms
+                    .iter()
+                    .any(|room| room.section == *section && matches(room))
+            })
+            .map(|section| self.render_section(section, &query, &palette, cx))
+            .collect();
+        let selected = palette.selected;
 
         v_flex()
             .w(SIDEBAR_WIDTH)
@@ -30,10 +43,24 @@ impl AppShell {
                     .gap_0p5()
                     .h(HEADER_HEIGHT + CARD_INSET)
                     .px_3()
-                    .child(icon_button("search", IconName::Search, &palette))
-                    .child(icon_button("compose", IconName::SquarePen, &palette)),
+                    .child(
+                        icon_button("search", IconName::Search, &palette)
+                            .when(self.filtering, |this| this.bg(selected))
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.toggle_filter(window, cx)),
+                            ),
+                    )
+                    .child(
+                        icon_button("compose", IconName::SquarePen, &palette).on_click(
+                            cx.listener(|this, _, window, cx| this.open_new_chat(window, cx)),
+                        ),
+                    ),
             )
-            .child(self.render_account(&palette))
+            .child(if self.filtering {
+                self.render_filter(&palette).into_any_element()
+            } else {
+                self.render_account(&palette).into_any_element()
+            })
             .child(
                 v_flex()
                     .id("room-list")
@@ -42,20 +69,44 @@ impl AppShell {
                     .overflow_y_scroll()
                     .px_2()
                     .pb_2()
-                    .children(
-                        Section::ALL
-                            .into_iter()
-                            .filter(|section| {
-                                self.rooms.iter().any(|room| room.section == *section)
-                            })
-                            .map(|section| self.render_section(section, &palette, cx)),
-                    ),
+                    .when(sections.is_empty() && !query.is_empty(), |this| {
+                        this.child(
+                            div()
+                                .px_2()
+                                .pt_3()
+                                .text_color(palette.text_faint)
+                                .child("No conversation matches."),
+                        )
+                    })
+                    .children(sections),
             )
             .child(self.render_profile(&palette, cx))
     }
 
+    fn render_filter(&self, palette: &Palette) -> impl IntoElement + use<> {
+        div().px_2().pb_1().child(
+            h_flex()
+                .h(px(36.))
+                .pl_2()
+                .rounded(px(9.))
+                .bg(palette.field)
+                .border_1()
+                .border_color(palette.separator)
+                .child(
+                    Icon::new(IconName::Search)
+                        .size_3p5()
+                        .text_color(palette.text_faint),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(Input::new(&self.filter).appearance(false)),
+                ),
+        )
+    }
+
     fn render_account(&self, palette: &Palette) -> impl IntoElement + use<> {
-        let hover = palette.hover;
         let homeserver = self
             .account
             .as_ref()
@@ -64,7 +115,6 @@ impl AppShell {
 
         div().px_2().pb_1().child(
             h_flex()
-                .id("account")
                 .gap_2()
                 .h(px(36.))
                 .px_2()
@@ -72,7 +122,6 @@ impl AppShell {
                 .bg(palette.field)
                 .border_1()
                 .border_color(palette.separator)
-                .hover(|style| style.bg(hover))
                 .child(avatar(&homeserver, px(20.), false))
                 .child(
                     div()
@@ -81,11 +130,6 @@ impl AppShell {
                         .truncate()
                         .font_weight(FontWeight::MEDIUM)
                         .child(homeserver),
-                )
-                .child(
-                    Icon::new(IconName::ChevronsUpDown)
-                        .size_3p5()
-                        .text_color(palette.text_faint),
                 ),
         )
     }
@@ -93,6 +137,7 @@ impl AppShell {
     fn render_section(
         &self,
         section: Section,
+        query: &str,
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -100,6 +145,7 @@ impl AppShell {
             .rooms
             .iter()
             .filter(|room| room.section == section)
+            .filter(|room| query.is_empty() || room.name.to_lowercase().contains(query))
             .map(|room| self.render_room(room, palette, cx))
             .collect();
 

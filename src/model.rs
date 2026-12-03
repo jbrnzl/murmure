@@ -39,11 +39,18 @@ pub struct Room {
 }
 
 #[derive(Clone)]
+pub struct Member {
+    pub name: SharedString,
+    pub user_id: SharedString,
+}
+
+#[derive(Clone)]
 pub struct Message {
     pub sender: SharedString,
     pub body: SharedString,
     pub time: SharedString,
     pub notice: bool,
+    pub file: bool,
     pub pending: bool,
 }
 

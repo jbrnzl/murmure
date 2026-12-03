@@ -1,3 +1,4 @@
+mod flavor;
 mod matrix;
 mod model;
 mod theme;
@@ -34,7 +35,7 @@ fn main() {
                 window_min_size: Some(size(px(720.), px(460.))),
                 window_background: WindowBackgroundAppearance::Blurred,
                 titlebar: Some(TitlebarOptions {
-                    title: Some("Murmure".into()),
+                    title: Some(flavor::APP_NAME.into()),
                     appears_transparent: true,
                     traffic_light_position: Some(point(px(19.), px(22.))),
                 }),
