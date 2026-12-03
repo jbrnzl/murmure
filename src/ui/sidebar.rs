@@ -11,7 +11,7 @@ use gpui_kit::{
 
 use super::shell::{AppShell, RoomAction, ToggleSidebar};
 use super::widgets::{avatar, hint, hint_for, icon_button, raised, shortcut, sidebar_row, tint};
-use crate::model::{Room, Section, Space};
+use crate::model::{Room, Section, Space, Trust};
 use crate::theme::{HEADER_HEIGHT, Palette, SIDEBAR_DEFAULT_WIDTH};
 
 pub(super) struct ResizeSidebar;
@@ -61,6 +61,24 @@ impl AppShell {
                     .py_2()
                     .gap_1p5()
                     .child(self.render_account(&palette, cx))
+                    .when(self.trust == Trust::Unverified, |this| {
+                        this.child(
+                            sidebar_row("verify-session", false, &palette)
+                                .bg(palette.control)
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.open_verify(window, cx)),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .justify_center()
+                                        .w(px(18.))
+                                        .text_color(palette.danger)
+                                        .child(Icon::new(IconName::ShieldAlert).size_3p5()),
+                                )
+                                .child("Verify this session"),
+                        )
+                    })
                     .when(!favourites.is_empty(), |this| {
                         this.child(
                             div()

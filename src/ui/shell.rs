@@ -7,19 +7,20 @@ use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::component::message_scroller::MessageScrollerState;
 use gpui_kit::component::{InteractiveElementExt as _, WindowExt as _};
 use gpui_kit::{
-    ClipboardItem, Context, Div, DragMoveEvent, Entity, FocusHandle, ListOffset, MouseButton,
-    MouseMoveEvent, PathPromptOptions, Pixels, SharedString, Stateful, Subscription, Task, Window,
-    WindowControlArea, actions, div, prelude::*, px,
+    ClipboardItem, Context, Div, DragMoveEvent, Entity, FocusHandle, KeyDownEvent, ListOffset,
+    MouseButton, MouseMoveEvent, PathPromptOptions, Pixels, SharedString, Stateful, Subscription,
+    Task, Window, WindowControlArea, actions, div, prelude::*, px,
 };
 
 use super::layer::LayerAction;
 use super::sidebar::ResizeSidebar;
 use super::toast::Toast;
+use super::verify::VerifyUi;
 use super::widgets::tint;
 
 use crate::flavor;
 use crate::matrix::{Command, Event, Matrix};
-use crate::model::{Account, Member, Room, Row, Space};
+use crate::model::{Account, Member, Room, Row, Space, Trust};
 use crate::prefs::Prefs;
 use crate::theme::{self, HEADER_HEIGHT, Palette, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH};
 
@@ -66,6 +67,9 @@ pub struct AppShell {
     pub(super) homeserver: Entity<InputState>,
     pub(super) username: Entity<InputState>,
     pub(super) password: Entity<InputState>,
+    pub(super) trust: Trust,
+    pub(super) verify: Option<VerifyUi>,
+    pub(super) recovery_key: Entity<InputState>,
     pub(super) composer: Entity<TextareaState>,
     pub(super) scroller: Entity<MessageScrollerState>,
     pub(super) prefs: Prefs,
@@ -93,6 +97,11 @@ impl AppShell {
                 .placeholder("Password")
                 .masked(true)
         });
+        let recovery_key = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Recovery key")
+                .masked(true)
+        });
         let composer = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(1, 8)
@@ -114,6 +123,15 @@ impl AppShell {
         let subscriptions = vec![
             cx.subscribe_in(&username, window, submit_login),
             cx.subscribe_in(&password, window, submit_login),
+            cx.subscribe_in(
+                &recovery_key,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if matches!(event, InputEvent::PressEnter { .. }) {
+                        this.submit_key(window, cx);
+                    }
+                },
+            ),
             cx.subscribe_in(
                 &composer,
                 window,
@@ -159,6 +177,9 @@ impl AppShell {
             homeserver,
             username,
             password,
+            trust: Trust::default(),
+            verify: None,
+            recovery_key,
             composer,
             scroller,
             prefs: Prefs::load(),
@@ -179,6 +200,8 @@ impl AppShell {
                 self.login_error = error.map(Into::into);
                 self.account = None;
                 self.layer_open = false;
+                self.trust = Trust::default();
+                self.verify = None;
                 self.rooms.clear();
                 self.spaces.clear();
                 self.active_space = None;
@@ -219,6 +242,8 @@ impl AppShell {
                     self.close_timeline(cx);
                 }
             }
+            Event::Trust(trust) => self.trust = trust,
+            Event::Verifying(step) => self.show_verifying(step, window, cx),
             Event::Error(message) => {
                 self.loading_older = false;
                 self.show_toast(message, true, cx);
@@ -564,6 +589,11 @@ impl Render for AppShell {
             .on_action(cx.listener(Self::new_conversation))
             .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(cx.listener(Self::toggle_info_action))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if this.verify.is_some() && event.keystroke.key == "escape" {
+                    this.close_verify(window, cx);
+                }
+            }))
             .bg(palette.wash)
             .text_color(palette.text)
             .text_size(px(13.));
@@ -592,6 +622,9 @@ impl Render for AppShell {
                 .child(self.render_sidebar_toggle(&palette, cx))
                 .when_some(self.toast.clone(), |this, toast| {
                     this.child(self.render_toast(&toast, &palette, cx))
+                })
+                .when_some(self.verify.clone(), |this, state| {
+                    this.child(self.render_verify(&state, cx))
                 })
                 .when(self.layer_open, |this| {
                     this.child(self.render_layer(window, cx))

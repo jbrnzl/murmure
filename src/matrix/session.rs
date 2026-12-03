@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use anyhow::{Context as _, Result, bail, ensure};
 use matrix_sdk::authentication::matrix::MatrixSession;
 use matrix_sdk::authentication::oauth::OAuthSession;
+use matrix_sdk::encryption::{BackupDownloadStrategy, EncryptionSettings};
 use matrix_sdk::reqwest::Url;
 use matrix_sdk::{AuthSession, Client};
 use serde::{Deserialize, Serialize};
@@ -87,6 +88,10 @@ async fn build_client(homeserver: &str) -> Result<Client> {
     let client = Client::builder()
         .server_name_or_homeserver_url(homeserver)
         .sqlite_store(store_dir()?, Some(&store_key()?))
+        .with_encryption_settings(EncryptionSettings {
+            backup_download_strategy: BackupDownloadStrategy::AfterDecryptionFailure,
+            ..Default::default()
+        })
         .handle_refresh_tokens()
         .build()
         .await?;

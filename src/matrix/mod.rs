@@ -1,6 +1,7 @@
 mod auth;
 mod session;
 mod sync;
+mod verification;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -17,7 +18,9 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::JoinHandle;
 
 use crate::flavor;
-use crate::model::{Account, Member, Room, Row, Space};
+use crate::model::{Account, Member, Room, Row, Space, Trust, Verifying};
+
+pub use verification::Answer;
 
 const OLDER_BATCH: u16 = 40;
 
@@ -42,6 +45,10 @@ pub enum Command {
         favourite: bool,
     },
     LeaveRoom(SharedString),
+    Recover(String),
+    Verify,
+    IncomingVerification(String),
+    VerificationAnswer(Answer),
     Logout,
     SessionExpired,
 }
@@ -69,6 +76,8 @@ pub enum Event {
     },
     ChatStarted(SharedString),
     RoomLeft(SharedString),
+    Trust(Trust),
+    Verifying(Verifying),
     Error(String),
 }
 
@@ -105,6 +114,7 @@ struct Session {
     client: Client,
     sync_service: Arc<SyncService>,
     timeline: Option<Arc<Timeline>>,
+    verification: Option<verification::Flow>,
     tasks: Vec<JoinHandle<()>>,
     timeline_task: Option<JoinHandle<()>>,
 }
@@ -253,6 +263,44 @@ async fn run(
                     });
                 }
             }
+            Command::Recover(key) => {
+                if let Some(session) = &session {
+                    tokio::spawn(verification::recover(
+                        session.client.clone(),
+                        key,
+                        events.clone(),
+                    ));
+                }
+            }
+            Command::Verify => {
+                if let Some(session) = &mut session {
+                    match verification::outgoing(&session.client, &events).await {
+                        Ok(flow) => session.verification = Some(flow),
+                        Err(error) => {
+                            let _ = events.send(Event::Verifying(Verifying::Failed(
+                                format!("{error:#}").into(),
+                            )));
+                        }
+                    }
+                }
+            }
+            Command::IncomingVerification(flow_id) => {
+                if let Some(session) = &mut session
+                    && session
+                        .verification
+                        .as_ref()
+                        .is_none_or(verification::Flow::is_finished)
+                    && let Ok(flow) =
+                        verification::incoming(&session.client, &flow_id, &events).await
+                {
+                    session.verification = Some(flow);
+                }
+            }
+            Command::VerificationAnswer(answer) => {
+                if let Some(flow) = session.as_ref().and_then(|s| s.verification.as_ref()) {
+                    flow.answer(answer);
+                }
+            }
             Command::LoadOlder => {
                 if let Some(timeline) = session.as_ref().and_then(|s| s.timeline.clone()) {
                     let events = events.clone();
@@ -364,11 +412,15 @@ async fn try_start_session(
         }
     });
 
+    let trust = tokio::spawn(verification::watch_trust(client.clone(), events.clone()));
+    verification::watch_requests(&client, commands.clone());
+
     Ok(Session {
         client,
         sync_service,
         timeline: None,
-        tasks: vec![rooms, profile, session_changes],
+        verification: None,
+        tasks: vec![rooms, profile, session_changes, trust],
         timeline_task: None,
     })
 }

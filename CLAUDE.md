@@ -11,7 +11,7 @@ Two builds exist. An agent works only in the dev build.
 
 ## Running and testing
 
-Start the server with `scripts/dev-synapse.sh up`, then `scripts/dev-app.sh [alice|bob|carol]` builds the dev app and opens it signed in. Run, drive and screenshot that app only.
+Start the server with `scripts/dev-synapse.sh up`, then `scripts/dev-app.sh [alice|bob|carol]` builds the dev app and opens it signed in. Run, drive and screenshot that app only. To exercise session verification, `scripts/dev-peer.sh [carol]` runs a trusted second session of a test account that answers verification requests and writes its recovery key to `.dev/recovery-key`.
 
 ## Commits and the personal build
 

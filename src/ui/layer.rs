@@ -11,7 +11,7 @@ use gpui_kit::{
 use super::shell::{AppShell, NewConversation, ToggleLayer};
 use super::widgets::avatar;
 use crate::matrix::Command;
-use crate::model::Section;
+use crate::model::{Section, Trust};
 use crate::theme::Palette;
 
 #[derive(Clone)]
@@ -20,6 +20,7 @@ pub(super) enum LayerAction {
     StartChat(String),
     ToggleInfo,
     SetFavourite(bool),
+    Verify,
     SignOut,
 }
 
@@ -168,6 +169,10 @@ impl AppShell {
                         .send(Command::SetFavourite { room_id, favourite });
                 }
             }
+            LayerAction::Verify => {
+                self.open_verify(window, cx);
+                return;
+            }
             LayerAction::SignOut => {
                 self.layer_open = false;
                 self.confirm_sign_out(window, cx);
@@ -239,6 +244,13 @@ impl AppShell {
                             LayerAction::SetFavourite(true),
                         )
                     }
+                }),
+                (self.trust == Trust::Unverified).then(|| {
+                    LayerRow::command(
+                        "Verify this session",
+                        IconName::ShieldAlert,
+                        LayerAction::Verify,
+                    )
                 }),
                 Some(LayerRow::command(
                     "Sign out",

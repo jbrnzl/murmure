@@ -21,6 +21,25 @@ impl Section {
     }
 }
 
+#[derive(Clone, Copy, Default, PartialEq)]
+pub enum Trust {
+    #[default]
+    Unknown,
+    Unset,
+    Verified,
+    Unverified,
+}
+
+#[derive(Clone)]
+pub enum Verifying {
+    Incoming,
+    Waiting,
+    Emoji(Vec<(SharedString, SharedString)>),
+    Confirming,
+    Done,
+    Failed(SharedString),
+}
+
 #[derive(Clone)]
 pub struct Account {
     pub user_id: SharedString,
