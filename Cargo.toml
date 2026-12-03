@@ -8,6 +8,7 @@ anyhow = "1.0.105"
 dirs = "7.0.0"
 futures-util = "0.3.34"
 gpui-kit = "0.12.0"
+image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
 jiff = "1"
 keyring = "4.2.0"
 matrix-sdk = { version = "0.20", features = ["sso-login", "bundled-sqlite", "markdown"] }

@@ -32,6 +32,8 @@ pub(super) enum MessageAction {
     Copy,
     Edit,
     Delete,
+    View,
+    Save,
 }
 
 pub(super) enum Compose {
@@ -89,6 +91,12 @@ impl AppShell {
                 });
             }
             MessageAction::Delete => self.confirm_delete(message.id, window, cx),
+            MessageAction::View => self.open_viewer(&message, window, cx),
+            MessageAction::Save => {
+                if let Some(attachment) = &message.attachment {
+                    self.save_attachment(attachment, cx);
+                }
+            }
         }
         cx.notify();
     }
@@ -134,7 +142,9 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.verify.is_some() {
+        if self.viewer.is_some() {
+            self.dismiss_viewer(window, cx);
+        } else if self.verify.is_some() {
             self.close_verify(window, cx);
         } else if self.reacting.take().is_some() {
             cx.notify();
@@ -229,7 +239,7 @@ pub(super) fn is_actionable(message: &Message) -> bool {
     !message.notice
 }
 
-fn act(
+pub(super) fn act(
     shell: &WeakEntity<AppShell>,
     key: &SharedString,
     action: MessageAction,
@@ -452,11 +462,12 @@ pub(super) fn message_menu(
     shell: &WeakEntity<AppShell>,
 ) -> ContextMenu<Stateful<Div>> {
     let (shell, key) = (shell.clone(), key.clone());
-    let (can_reply, editable, own, copyable) = (
+    let (can_reply, editable, own, copyable, saveable) = (
         message.can_reply,
         message.editable,
         message.own,
         !message.file,
+        message.attachment.is_some(),
     );
     row.context_menu(move |menu, window, cx| {
         let item = |label: &'static str, icon: IconName, action| {
@@ -486,6 +497,11 @@ pub(super) fn message_menu(
         );
         let menu = if copyable {
             menu.item(item("Copy text", IconName::Copy, MessageAction::Copy))
+        } else {
+            menu
+        };
+        let menu = if saveable {
+            menu.item(item("Save…", IconName::Download, MessageAction::Save))
         } else {
             menu
         };

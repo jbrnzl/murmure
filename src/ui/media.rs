@@ -5,19 +5,29 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::{
-    App, Context, Div, Image, ImageFormat, ObjectFit, Pixels, RenderImage, SharedString,
-    StyledImage as _, Window, div, img, prelude::*, px,
+    App, Context, Div, ObjectFit, Pixels, RenderImage, SharedString, StyledImage as _, Window, div,
+    img, prelude::*, px,
 };
 
+use super::decode::{self, Fit, weight};
 use super::shell::AppShell;
 use super::widgets::{avatar, avatar_radius};
-use crate::matrix::{Command, Matrix, MediaRequest};
+use crate::matrix::{Command, Matrix, MediaKind, MediaRequest};
 use crate::model::{ImagePreview, Row};
 use crate::theme::Palette;
 
 const MAX_BYTES: usize = 64 << 20;
 const MAX_ENTRIES: usize = 4096;
 const MAX_IMAGE_BYTES: usize = 16 << 20;
+const AVATAR_FIT: Fit = Fit {
+    side: 256,
+    bytes: MAX_IMAGE_BYTES,
+};
+// Above the 720 by 640 asked from the server, which answers with the next size it keeps.
+const PREVIEW_FIT: Fit = Fit {
+    side: 960,
+    bytes: MAX_IMAGE_BYTES,
+};
 const RETRY_AFTER: Duration = Duration::from_secs(60);
 
 const PREVIEW_MAX_WIDTH: f32 = 360.;
@@ -25,7 +35,7 @@ const PREVIEW_MAX_HEIGHT: f32 = 320.;
 const PREVIEW_MIN_SIDE: f32 = 40.;
 const PREVIEW_RADIUS: Pixels = px(12.);
 
-type Key = (SharedString, bool);
+type Key = (SharedString, MediaKind);
 
 enum State {
     Loading { retry: bool },
@@ -151,7 +161,9 @@ impl Media {
         round: bool,
     ) -> Div {
         let image = uri.and_then(|uri| {
-            match self.lookup((uri.clone(), true), || MediaRequest::avatar(uri)) {
+            match self.lookup((uri.clone(), MediaKind::Avatar), || {
+                MediaRequest::avatar(uri)
+            }) {
                 Lookup::Ready(image) => Some(image),
                 Lookup::Loading | Lookup::Failed => None,
             }
@@ -167,10 +179,21 @@ impl Media {
         )
     }
 
+    fn lookup_preview(&self, preview: &ImagePreview) -> Lookup {
+        let key = (preview.media.uri.clone(), MediaKind::Preview);
+        self.lookup(key, || preview.media.clone())
+    }
+
+    pub(super) fn preview_image(&self, preview: &ImagePreview) -> Option<Arc<RenderImage>> {
+        match self.lookup_preview(preview) {
+            Lookup::Ready(image) => Some(image),
+            Lookup::Loading | Lookup::Failed => None,
+        }
+    }
+
     /// `None` when the image cannot be shown, so the caller falls back to the file chip.
     pub(super) fn preview(&self, preview: &ImagePreview, palette: &Palette) -> Option<Div> {
-        let key = (preview.media.uri.clone(), false);
-        let image = match self.lookup(key, || preview.media.clone()) {
+        let image = match self.lookup_preview(preview) {
             Lookup::Ready(image) => Some(image),
             Lookup::Loading => None,
             Lookup::Failed => return None,
@@ -209,11 +232,11 @@ impl Media {
     }
 }
 
-fn weight(image: &RenderImage) -> usize {
-    (0..image.frame_count())
-        .filter_map(|frame| image.as_bytes(frame))
-        .map(<[u8]>::len)
-        .sum()
+pub(super) fn release(image: Option<Arc<RenderImage>>, cx: &mut Context<AppShell>) {
+    if let Some(image) = image {
+        // The window being updated is out of reach of `drop_image` until this update ends.
+        cx.defer(move |cx| cx.drop_image(image, None));
+    }
 }
 
 fn preview_size(natural: Option<(u32, u32)>) -> (Pixels, Pixels) {
@@ -230,55 +253,29 @@ fn preview_size(natural: Option<(u32, u32)>) -> (Pixels, Pixels) {
     )
 }
 
-fn format(bytes: &[u8]) -> Option<ImageFormat> {
-    match bytes {
-        [0x89, b'P', b'N', b'G', ..] => Some(ImageFormat::Png),
-        [0xff, 0xd8, 0xff, ..] => Some(ImageFormat::Jpeg),
-        [b'G', b'I', b'F', b'8', ..] => Some(ImageFormat::Gif),
-        [
-            b'R',
-            b'I',
-            b'F',
-            b'F',
-            _,
-            _,
-            _,
-            _,
-            b'W',
-            b'E',
-            b'B',
-            b'P',
-            ..,
-        ] => Some(ImageFormat::Webp),
-        [b'B', b'M', ..] => Some(ImageFormat::Bmp),
-        _ => None,
-    }
-}
-
 impl AppShell {
     pub(super) fn media_loaded(
         &mut self,
         uri: SharedString,
-        avatar: bool,
+        kind: MediaKind,
         bytes: Option<Vec<u8>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some((format, bytes)) = bytes.and_then(|bytes| Some((format(&bytes)?, bytes))) else {
-            self.media_decoded(uri, avatar, None, window, cx);
+        let Some(bytes) = bytes else {
+            self.media_decoded(uri, kind, None, window, cx);
             return;
         };
-        let renderer = cx.svg_renderer();
-        let decoded = cx.background_spawn(async move {
-            Image::from_bytes(format, bytes)
-                .to_image_data(renderer)
-                .ok()
-                .filter(|image| weight(image) <= MAX_IMAGE_BYTES)
-        });
+        let fit = match kind {
+            MediaKind::Avatar => AVATAR_FIT,
+            MediaKind::Preview => PREVIEW_FIT,
+            MediaKind::Full => super::viewer::FIT,
+        };
+        let decoded = cx.background_spawn(decode::render(bytes, fit, cx.svg_renderer()));
         cx.spawn_in(window, async move |this, cx| {
             let image = decoded.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                this.media_decoded(uri, avatar, image, window, cx);
+                this.media_decoded(uri, kind, image, window, cx);
                 cx.notify();
             });
         })
@@ -288,13 +285,17 @@ impl AppShell {
     fn media_decoded(
         &mut self,
         uri: SharedString,
-        avatar: bool,
+        kind: MediaKind,
         image: Option<Arc<RenderImage>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.media.store((uri.clone(), avatar), image, window, cx);
-        if avatar {
+        if kind == MediaKind::Full {
+            self.viewer_loaded(&uri, image, cx);
+            return;
+        }
+        self.media.store((uri.clone(), kind), image, window, cx);
+        if kind == MediaKind::Avatar {
             return;
         }
         // A preview changes height when its size was unknown or it falls back to the file chip.

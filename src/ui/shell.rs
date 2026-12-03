@@ -18,12 +18,14 @@ use super::layer::LayerAction;
 use super::media::Media;
 use super::message::Compose;
 use super::sidebar::ResizeSidebar;
+use super::staged::Staged;
 use super::toast::Toast;
 use super::verify::VerifyUi;
+use super::viewer::Viewer;
 use super::widgets::tint;
 
 use crate::flavor;
-use crate::matrix::{Command, Event, Matrix};
+use crate::matrix::{Command, Event, Matrix, Upload};
 use crate::model::{Account, Member, Room, Row, Space, Trust};
 use crate::notify;
 use crate::prefs::Prefs;
@@ -81,6 +83,8 @@ pub struct AppShell {
     pub(super) composer: Entity<TextareaState>,
     pub(super) compose: Compose,
     pub(super) reacting: Option<SharedString>,
+    pub(super) staged: Vec<Staged>,
+    pub(super) viewer: Option<Viewer>,
     pub(super) window: AnyWindowHandle,
     pub(super) scroller: Entity<MessageScrollerState>,
     pub(super) prefs: Prefs,
@@ -200,6 +204,8 @@ impl AppShell {
             composer,
             compose: Compose::Message,
             reacting: None,
+            staged: Vec::new(),
+            viewer: None,
             window: window.window_handle(),
             scroller,
             prefs: Prefs::load(),
@@ -276,9 +282,10 @@ impl AppShell {
                 self.loading_older = false;
                 self.show_toast(message, true, cx);
             }
-            Event::Media { uri, avatar, bytes } => {
-                self.media_loaded(uri, avatar, bytes, window, cx);
+            Event::Media { uri, kind, bytes } => {
+                self.media_loaded(uri, kind, bytes, window, cx);
             }
+            Event::Saved => self.show_toast("Saved", false, cx),
             Event::Notification {
                 room_id,
                 title,
@@ -492,7 +499,7 @@ impl AppShell {
             let _ = this.update(cx, |this, _| {
                 if this.selected.as_ref() == Some(&room_id) {
                     for path in paths {
-                        this.matrix.send(Command::SendFile(path));
+                        this.matrix.send(Command::Upload(Upload::File(path)));
                     }
                 }
             });
@@ -507,6 +514,8 @@ impl AppShell {
         self.loading_older = false;
         self.members.clear();
         self.drop_compose(cx);
+        self.clear_staged(cx);
+        self.close_viewer(cx);
         self.scroller.update(cx, |state, cx| state.reset(0, cx));
     }
 
@@ -566,18 +575,27 @@ impl AppShell {
     }
 
     pub(super) fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let body = self.composer.read(cx).value().trim().to_string();
-        if body.is_empty() || self.selected.is_none() {
+        if self.selected.is_none() {
             return;
         }
-        let command = self.take_compose(body);
-        if !matches!(command, Command::Edit { .. }) {
+        let body = self.composer.read(cx).value().trim().to_string();
+        let uploads = self.take_uploads(cx);
+        if body.is_empty() && uploads.is_empty() {
+            return;
+        }
+        for upload in uploads {
+            self.matrix.send(Command::Upload(upload));
+        }
+        let command = (!body.is_empty()).then(|| self.take_compose(body));
+        if !matches!(command, Some(Command::Edit { .. })) {
             self.scroller
                 .update(cx, |state, cx| state.scroll_to_end(cx));
         }
-        self.matrix.send(command);
-        self.composer
-            .update(cx, |state, cx| state.set_value("", window, cx));
+        if let Some(command) = command {
+            self.matrix.send(command);
+            self.composer
+                .update(cx, |state, cx| state.set_value("", window, cx));
+        }
         cx.notify();
     }
 
@@ -633,7 +651,12 @@ impl Render for AppShell {
             .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(cx.listener(Self::toggle_info_action))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if this.verify.is_some() && event.keystroke.key == "escape" {
+                if event.keystroke.key != "escape" {
+                    return;
+                }
+                if this.viewer.is_some() {
+                    this.dismiss_viewer(window, cx);
+                } else if this.verify.is_some() {
                     this.close_verify(window, cx);
                 }
             }))
@@ -663,6 +686,9 @@ impl Render for AppShell {
                     this.child(self.render_sidebar_handle(cx))
                 })
                 .child(self.render_sidebar_toggle(&palette, cx))
+                .when_some(self.viewer.as_ref(), |this, viewer| {
+                    this.child(self.render_viewer(viewer, window, cx))
+                })
                 .when_some(self.toast.clone(), |this, toast| {
                     this.child(self.render_toast(&toast, &palette, cx))
                 })

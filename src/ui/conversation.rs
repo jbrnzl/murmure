@@ -5,15 +5,16 @@ use gpui_kit::component::input::Textarea;
 use gpui_kit::component::message_scroller::MessageScroller;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, App, BoxShadow, Context, Div, FontWeight,
-    MouseButton, Pixels, SharedString, Stateful, StyleRefinement, WeakEntity, Window, black, div,
-    ease_out_quint, prelude::*, px,
+    Animation, AnimationExt as _, AnyElement, App, BoxShadow, Context, Div, ExternalPaths,
+    FontWeight, MouseButton, Pixels, SharedString, Stateful, StyleRefinement, WeakEntity, Window,
+    black, div, ease_out_quint, prelude::*, px,
 };
 
+use super::files::file_chip;
 use super::media::Media;
 use super::message::{
-    Compose, action_bar, deleted, edited_mark, is_actionable, message_menu, message_row, quote,
-    reactions, rich_text,
+    Compose, MessageAction, act, action_bar, deleted, edited_mark, is_actionable, message_menu,
+    message_row, quote, reactions, rich_text,
 };
 use super::shell::{AppShell, ToggleInfo};
 use super::widgets::{hint, hint_for, icon_button};
@@ -88,6 +89,7 @@ impl AppShell {
         };
 
         let info_open = self.info_open;
+        let drop_tint = palette.accent.opacity(0.07);
         sheet.child(self.render_header(&room, &palette, cx)).child(
             h_flex()
                 .flex_1()
@@ -97,6 +99,10 @@ impl AppShell {
                     v_flex()
                         .flex_1()
                         .min_w_0()
+                        .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(drop_tint))
+                        .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                            this.stage_paths(paths.paths().to_vec(), cx);
+                        }))
                         .child(timeline)
                         .child(self.render_composer(&palette, cx)),
                 )
@@ -190,7 +196,8 @@ impl AppShell {
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let can_send = !self.composer.read(cx).value().trim().is_empty();
+        let can_send = !self.composer.read(cx).value().trim().is_empty() || !self.staged.is_empty();
+        let shell = cx.weak_entity();
         let Palette { ink, control, .. } = *palette;
         let (send_icon, send_hint) = match self.compose {
             Compose::Edit(..) => (IconName::Check, "Save"),
@@ -207,6 +214,7 @@ impl AppShell {
                     BoxShadow::new(px(0.), px(4.), black().opacity(0.08)).blur_radius(px(16.)),
                 ])
                 .children(self.render_compose_strip(palette, cx))
+                .children(self.render_staged(palette, cx))
                 .child(
                     h_flex()
                         .items_end()
@@ -219,12 +227,15 @@ impl AppShell {
                                 .tooltip(hint("Attach a file"))
                                 .on_click(cx.listener(|this, _, _, cx| this.attach(cx))),
                         )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(Textarea::new(&self.composer).appearance(false)),
-                        )
+                        .child(div().flex_1().min_w_0().child(
+                            Textarea::new(&self.composer).appearance(false).on_paste(
+                                move |item, _, cx| {
+                                    shell
+                                        .update(cx, |this, cx| this.paste(item, cx))
+                                        .unwrap_or(false)
+                                },
+                            ),
+                        ))
                         .child(
                             div()
                                 .id("send")
@@ -522,26 +533,16 @@ fn render_message(
                 this.flex()
                     .flex_col()
                     .items_start()
-                    .child(preview)
+                    .child(
+                        div()
+                            .id("preview")
+                            .cursor_pointer()
+                            .on_click(act(shell, key, MessageAction::View))
+                            .child(preview),
+                    )
                     .when(captioned, |this| this.child(message.body.clone()))
             } else if message.file {
-                this.flex().child(
-                    h_flex()
-                        .my_0p5()
-                        .gap_1p5()
-                        .px_2()
-                        .py_1()
-                        .rounded(px(10.))
-                        .bg(palette.control)
-                        .border_1()
-                        .border_color(palette.separator)
-                        .child(
-                            Icon::new(IconName::Paperclip)
-                                .size_3p5()
-                                .text_color(palette.text_muted),
-                        )
-                        .child(div().min_w_0().truncate().child(message.body.clone())),
-                )
+                this.flex().child(file_chip(key, message, palette, shell))
             } else if let Some(html) = &message.html {
                 this.child(rich_text(html))
                     .when(message.edited, |this| this.child(edited_mark(palette)))

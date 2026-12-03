@@ -26,11 +26,12 @@ use tokio::sync::mpsc::UnboundedSender;
 use super::invites::{self, DirectInvites};
 use super::{Event, MediaRequest, html};
 use crate::model::{
-    ImagePreview, Message, Quote, Reaction, Room, Row, Section, Space, excerpt, plain_text,
+    Attachment, ImagePreview, Message, Quote, Reaction, Room, Row, Section, Space, excerpt,
+    plain_text,
 };
 
 const ROOM_LIST_PAGE: usize = 10_000;
-const MAX_UNSCALED_IMAGE: u64 = 4 << 20;
+const MAX_PREVIEW_SOURCE: u64 = 32 << 20;
 
 pub async fn watch_rooms(service: Arc<RoomListService>, events: UnboundedSender<Event>) {
     let room_list = match service.all_rooms().await {
@@ -300,6 +301,7 @@ fn timeline_rows(items: &Vector<Arc<TimelineItem>>, own_user: &UserId) -> Vec<Ro
                 reactions: reactions(event, own_user),
                 sender_avatar: sender_avatar(event),
                 preview: image_preview(event),
+                attachment: message.and_then(attachment),
             }),
         });
     }
@@ -418,7 +420,7 @@ fn image_preview(event: &EventTimelineItem) -> Option<ImagePreview> {
 }
 
 fn preview_source(image: &ImageMessageEventContent) -> Option<MediaSource> {
-    // The server scales a plain image; an encrypted one only has what its sender attached.
+    // The server scales a plain image; an encrypted one is scaled here once downloaded.
     if matches!(image.source, MediaSource::Plain(_)) {
         return Some(image.source.clone());
     }
@@ -427,7 +429,38 @@ fn preview_source(image: &ImageMessageEventContent) -> Option<MediaSource> {
         return Some(thumbnail);
     }
     let size = u64::from(info?.size?);
-    (size <= MAX_UNSCALED_IMAGE).then(|| image.source.clone())
+    (size <= MAX_PREVIEW_SOURCE).then(|| image.source.clone())
+}
+
+fn attachment(message: &TimelineMessage) -> Option<Attachment> {
+    let (source, name, size) = match message.msgtype() {
+        MessageType::File(file) => (
+            &file.source,
+            file.filename(),
+            file.info.as_ref().and_then(|info| info.size),
+        ),
+        MessageType::Image(image) => (
+            &image.source,
+            image.filename(),
+            image.info.as_ref().and_then(|info| info.size),
+        ),
+        MessageType::Audio(audio) => (
+            &audio.source,
+            audio.filename(),
+            audio.info.as_ref().and_then(|info| info.size),
+        ),
+        MessageType::Video(video) => (
+            &video.source,
+            video.filename(),
+            video.info.as_ref().and_then(|info| info.size),
+        ),
+        _ => return None,
+    };
+    Some(Attachment {
+        media: MediaRequest::full(source.clone()),
+        name: name.to_owned().into(),
+        size: size.map(u64::from),
+    })
 }
 
 fn sender_avatar(event: &EventTimelineItem) -> Option<SharedString> {

@@ -8,7 +8,7 @@ mod sync;
 mod verification;
 
 pub use matrix_sdk_ui::timeline::TimelineEventItemId as MessageId;
-pub use media::MediaRequest;
+pub use media::{MediaKind, MediaRequest, Upload};
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -59,7 +59,7 @@ pub enum Command {
         key: SharedString,
     },
     Redact(MessageId),
-    SendFile(PathBuf),
+    Upload(Upload),
     LoadOlder,
     LoadMembers,
     StartChat(String),
@@ -80,6 +80,10 @@ pub enum Command {
         accept: bool,
     },
     MarkRead(SharedString),
+    SaveMedia {
+        media: MediaRequest,
+        path: PathBuf,
+    },
 }
 
 pub enum Event {
@@ -110,7 +114,7 @@ pub enum Event {
     Error(String),
     Media {
         uri: SharedString,
-        avatar: bool,
+        kind: MediaKind,
         bytes: Option<Vec<u8>>,
     },
     Invitations(Vec<Invitation>),
@@ -120,6 +124,7 @@ pub enum Event {
         title: String,
         body: String,
     },
+    Saved,
 }
 
 #[derive(Clone)]
@@ -281,21 +286,12 @@ async fn run(
                     });
                 }
             }
-            Command::SendFile(path) => {
-                if let Some(timeline) = session.as_ref().and_then(|s| s.timeline.clone()) {
-                    let events = events.clone();
-                    tokio::spawn(async move {
-                        let mime = mime_guess::from_path(&path).first_or_octet_stream();
-                        let config = media::attachment_config(&path, &mime);
-                        let sent = timeline
-                            .send_attachment(path, mime, config)
-                            .use_send_queue()
-                            .await;
-                        if let Err(error) = sent {
-                            let _ = events
-                                .send(Event::Error(format!("Could not send the file: {error}")));
-                        }
-                    });
+            // Queued in line, so that the text typed with a file is sent after it.
+            Command::Upload(upload) => {
+                if let Some(timeline) = session.as_ref().and_then(|s| s.timeline.clone())
+                    && let Err(error) = media::send(&timeline, upload).await
+                {
+                    let _ = events.send(Event::Error(format!("Could not send the file: {error}")));
                 }
             }
             Command::LoadMembers => {
@@ -459,6 +455,16 @@ async fn run(
                                 .send(Event::Error(format!("Could not mark as read: {error:#}")));
                         }
                     });
+                }
+            }
+            Command::SaveMedia { media, path } => {
+                if let Some(session) = &session {
+                    tokio::spawn(media::save(
+                        session.client.clone(),
+                        media.source,
+                        path,
+                        events.clone(),
+                    ));
                 }
             }
         }
