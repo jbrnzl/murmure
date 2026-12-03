@@ -4,7 +4,7 @@ Two builds exist. An agent works only in the dev build.
 
 | | Dev build | Personal build |
 |---|---|---|
-| Made by | `scripts/dev-app.sh` | `scripts/install.sh`, run by the owner |
+| Made by | `scripts/dev-app.sh` | `scripts/install.sh`, after each commit |
 | App | `target/debug/Murmure Dev.app` (`dev.murmure.app`) | `/Applications/Murmure.app` (`app.murmure.Murmure`) |
 | Account | test accounts on the local Synapse | the owner's real Matrix account |
 | Data dir and keychain service | `murmure-dev`, `dev.murmure.app` | `murmure`, `app.murmure.Murmure` |
@@ -13,15 +13,18 @@ Two builds exist. An agent works only in the dev build.
 
 Start the server with `scripts/dev-synapse.sh up`, then `scripts/dev-app.sh [alice|bob|carol]` builds the dev app and opens it signed in. Run, drive and screenshot that app only.
 
+## Commits and the personal build
+
+The owner wants the personal app to always match the latest commit. Commit finished work without asking, then run `scripts/install.sh`: it replaces the app on disk, and the owner restarts it when they choose.
+
 ## The personal build is off limits
 
-It holds a real account, so every step that touches it belongs to the owner. Never:
+It holds a real account. Installing it is the only step an agent takes on it. Never:
 
-- run `scripts/install.sh`, or build or run with `--features prod` (`cargo check` and `cargo clippy --features prod` are fine: they produce no binary);
-- launch, capture, control or request access to `/Applications/Murmure.app`;
+- launch, quit, capture, control or request access to `/Applications/Murmure.app`, or run any binary built with `--features prod`;
 - read, copy, change or delete the `murmure` data directory or the `app.murmure.Murmure` keychain items.
 
-When a task seems to need the personal build, stop and hand that step to the owner.
+When a task seems to need more than installing, stop and hand that step to the owner.
 
 ## Keeping the two apart
 
