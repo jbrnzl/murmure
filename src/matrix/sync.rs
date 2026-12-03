@@ -18,8 +18,9 @@ use matrix_sdk_ui::room_list_service::filters::{
     new_filter_any, new_filter_invite, new_filter_joined,
 };
 use matrix_sdk_ui::timeline::{
-    EventTimelineItem, Message as TimelineMessage, MsgLikeContent, MsgLikeKind, Profile, Timeline,
-    TimelineDetails, TimelineItem, TimelineItemContent, TimelineItemKind, VirtualTimelineItem,
+    EventTimelineItem, LatestEventValue, Message as TimelineMessage, MsgLikeContent, MsgLikeKind,
+    Profile, RoomExt, Timeline, TimelineDetails, TimelineItem, TimelineItemContent,
+    TimelineItemKind, VirtualTimelineItem,
 };
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -165,6 +166,7 @@ async fn room_summary(room: &SdkRoom) -> Room {
     } else {
         Section::Rooms
     };
+    let (preview, time) = latest_message(room, direct).await.unwrap_or_default();
 
     Room {
         id: room.room_id().to_string().into(),
@@ -176,6 +178,57 @@ async fn room_summary(room: &SdkRoom) -> Room {
         unread: room.num_unread_messages(),
         highlight: room.num_unread_mentions() > 0,
         avatar: room_avatar(room, direct),
+        members: room.joined_members_count(),
+        preview: preview.into(),
+        time: time.into(),
+    }
+}
+
+async fn latest_message(room: &SdkRoom, direct: bool) -> Option<(String, String)> {
+    let (timestamp, sender, own, profile, content) = match RoomExt::latest_event(room).await {
+        LatestEventValue::Remote {
+            timestamp,
+            sender,
+            is_own,
+            profile,
+            content,
+        } => (timestamp, sender, is_own, profile, content),
+        LatestEventValue::Local {
+            timestamp,
+            sender,
+            profile,
+            content,
+            ..
+        } => (timestamp, sender, true, profile, content),
+        _ => return None,
+    };
+    let TimelineItemContent::MsgLike(content) = &content else {
+        return None;
+    };
+    let text = excerpt(&preview_text(content)?);
+    let preview = if own {
+        format!("You: {text}")
+    } else if direct {
+        text.to_string()
+    } else {
+        format!("{}: {text}", profile_name(&profile, &sender))
+    };
+    Some((preview, stamp_label(timestamp)))
+}
+
+fn preview_text(content: &MsgLikeContent) -> Option<String> {
+    let media = match &content.kind {
+        MsgLikeKind::Message(message) => match message.msgtype() {
+            MessageType::Image(_) => Some("Photo"),
+            MessageType::Video(_) => Some("Video"),
+            MessageType::Audio(_) => Some("Audio"),
+            _ => None,
+        },
+        _ => None,
+    };
+    match media {
+        Some(label) => Some(label.to_owned()),
+        None => quoted_text(content),
     }
 }
 
@@ -314,6 +367,7 @@ fn timeline_rows(
         rows.push(Row::Message {
             key: item.unique_id().0.clone().into(),
             leads_group,
+            ends_group: true,
             message: Box::new(Message {
                 id: event.identifier(),
                 sender: profile_name(event.sender_profile(), event.sender()).into(),
@@ -339,6 +393,21 @@ fn timeline_rows(
         });
     }
     unread.end_pass();
+
+    let mut ends = true;
+    for row in rows.iter_mut().rev() {
+        ends = match row {
+            Row::Message {
+                leads_group,
+                ends_group,
+                ..
+            } => {
+                *ends_group = ends;
+                *leads_group
+            }
+            _ => true,
+        };
+    }
 
     if !reached_start && !rows.is_empty() {
         rows.insert(0, Row::LoadOlder);
@@ -535,6 +604,24 @@ fn time_label(timestamp: MilliSecondsSinceUnixEpoch) -> String {
     local_time(timestamp)
         .map(|time| time.strftime("%H:%M").to_string())
         .unwrap_or_default()
+}
+
+fn stamp_label(timestamp: MilliSecondsSinceUnixEpoch) -> String {
+    let Some(time) = local_time(timestamp) else {
+        return String::new();
+    };
+    let today = jiff::ZonedDateTime::now().date();
+    let days = time
+        .date()
+        .until(today)
+        .map_or(i32::MAX, |age| age.get_days());
+    let format = match days {
+        ..=0 => "%H:%M",
+        1..=6 => "%a",
+        _ if time.year() == today.year() => "%-d %b",
+        _ => "%d/%m/%y",
+    };
+    time.strftime(format).to_string()
 }
 
 fn day_label(date: jiff::civil::Date) -> String {

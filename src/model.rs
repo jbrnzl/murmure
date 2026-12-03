@@ -60,6 +60,9 @@ pub struct Room {
     pub unread: u64,
     pub highlight: bool,
     pub avatar: Option<SharedString>,
+    pub members: u64,
+    pub preview: SharedString,
+    pub time: SharedString,
 }
 
 #[derive(Clone)]
@@ -188,6 +191,7 @@ pub enum Row {
         key: SharedString,
         message: Box<Message>,
         leads_group: bool,
+        ends_group: bool,
     },
 }
 

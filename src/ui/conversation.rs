@@ -504,6 +504,7 @@ fn render_row(
             key,
             message,
             leads_group,
+            ..
         } => {
             let row = render_message(key, message, *leads_group, palette, media, shell);
             if !is_actionable(message) {
