@@ -126,6 +126,8 @@ def actions(room):
             "m.relates_to": {"rel_type": "m.replace", "event_id": typo}})
     gone = send(bob, room, "Wrong room, sorry.")
     call("PUT", f"/_matrix/client/v3/rooms/{room}/redact/{gone}/{uuid.uuid4()}", {}, bob)
+    send(bob, room, "alice: can you check the composer spacing in dark mode?",
+         **{"m.mentions": {"user_ids": ["@alice:localhost"]}})
 
 alice, bob = login("alice"), login("bob")
 
@@ -179,9 +181,68 @@ space("Friends", [direct])
 EOF
 }
 
+# What bob does in murmure-dev while the app is open as alice.
+bob() {
+  URL="$URL" PASSWORD="$PASSWORD" python3 - "$1" <<'EOF'
+import json, os, sys, urllib.error, urllib.parse, urllib.request, uuid
+
+URL, PASSWORD = os.environ["URL"], os.environ["PASSWORD"]
+
+def call(method, path, body=None, token=None):
+    request = urllib.request.Request(URL + path, method=method,
+        data=json.dumps(body).encode() if body is not None else None)
+    request.add_header("Content-Type", "application/json")
+    if token:
+        request.add_header("Authorization", f"Bearer {token}")
+    with urllib.request.urlopen(request) as response:
+        return json.load(response)
+
+def named(room):
+    try:
+        return call("GET", f"/_matrix/client/v3/rooms/{room}/state/m.room.name", token=bob)["name"]
+    except urllib.error.HTTPError:
+        return None
+
+def send(text, **extra):
+    call("PUT", f"/_matrix/client/v3/rooms/{room}/send/m.room.message/{uuid.uuid4()}",
+         {"msgtype": "m.text", "body": text, **extra}, bob)
+
+bob = call("POST", "/_matrix/client/v3/login", {
+    "type": "m.login.password",
+    "identifier": {"type": "m.id.user", "user": "bob"},
+    "password": PASSWORD,
+    "initial_device_display_name": "seed",
+})["access_token"]
+rooms = call("GET", "/_matrix/client/v3/joined_rooms", token=bob)["joined_rooms"]
+room = next(room for room in rooms if named(room) == "murmure-dev")
+
+match sys.argv[1]:
+    case "typing":
+        call("PUT", f"/_matrix/client/v3/rooms/{room}/typing/@bob:localhost",
+             {"typing": True, "timeout": 15000}, bob)
+    case "read":
+        latest = call("GET", f"/_matrix/client/v3/rooms/{room}/messages?dir=b&limit=1",
+                      token=bob)["chunk"][0]["event_id"]
+        call("POST", f"/_matrix/client/v3/rooms/{room}/receipt/m.read/{urllib.parse.quote(latest)}",
+             {}, bob)
+    case "mention":
+        send("alice: one more thing, the divider looks right to me.",
+             **{"m.mentions": {"user_ids": ["@alice:localhost"]}})
+    case "burst":
+        for line in range(1, 31):
+            send(f"Unread line {line} of 30.")
+call("POST", "/_matrix/client/v3/logout", {}, bob)
+EOF
+}
+
 case "${1:-up}" in
   up) up ;;
   down) docker rm -f "$NAME" >/dev/null 2>&1 || true ;;
   reset) docker rm -f "$NAME" >/dev/null 2>&1 || true; rm -rf "$DATA" ;;
-  *) echo "usage: $0 [up|down|reset]" >&2; exit 2 ;;
+  bob)
+    case "${2:-}" in
+      typing|read|mention|burst) bob "$2" ;;
+      *) echo "usage: $0 bob typing|read|mention|burst" >&2; exit 2 ;;
+    esac ;;
+  *) echo "usage: $0 [up|down|reset|bob typing|read|mention|burst]" >&2; exit 2 ;;
 esac
