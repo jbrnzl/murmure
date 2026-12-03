@@ -1,6 +1,7 @@
 mod auth;
 mod invites;
 mod media;
+mod notifications;
 mod session;
 mod sync;
 mod verification;
@@ -60,6 +61,7 @@ pub enum Command {
         room_id: SharedString,
         accept: bool,
     },
+    MarkRead(SharedString),
 }
 
 pub enum Event {
@@ -95,6 +97,11 @@ pub enum Event {
     },
     Invitations(Vec<Invitation>),
     InviteFailed(SharedString),
+    Notification {
+        room_id: SharedString,
+        title: String,
+        body: String,
+    },
 }
 
 #[derive(Clone)]
@@ -365,6 +372,27 @@ async fn run(
                     ));
                 }
             }
+            Command::MarkRead(room_id) => {
+                if let Some(session) = &session
+                    && let Ok(room) = known_room(&session.client, &room_id)
+                {
+                    let open = session
+                        .timeline
+                        .clone()
+                        .filter(|timeline| timeline.room().room_id() == room.room_id());
+                    let events = events.clone();
+                    tokio::spawn(async move {
+                        // The open conversation is marked as it is read: a failure needs no toast.
+                        let quiet = open.is_some();
+                        if let Err(error) = notifications::mark_read(room, open).await
+                            && !quiet
+                        {
+                            let _ = events
+                                .send(Event::Error(format!("Could not mark as read: {error:#}")));
+                        }
+                    });
+                }
+            }
         }
     }
 }
@@ -415,6 +443,7 @@ async fn try_start_session(
     let _ = events.send(Event::SignedIn(account.clone()));
 
     let sync_service = Arc::new(SyncService::builder(client.clone()).build().await?);
+    notifications::watch(&client, events.clone()).await;
     sync_service.start().await;
 
     let rooms = tokio::spawn(sync::watch_rooms(

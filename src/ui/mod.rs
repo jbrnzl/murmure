@@ -3,6 +3,7 @@ mod invitation;
 mod layer;
 mod login;
 mod media;
+mod notifications;
 mod shell;
 mod sidebar;
 mod toast;

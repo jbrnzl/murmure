@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -23,6 +24,7 @@ use super::widgets::tint;
 use crate::flavor;
 use crate::matrix::{Command, Event, Matrix};
 use crate::model::{Account, Member, Room, Row, Space, Trust};
+use crate::notify;
 use crate::prefs::Prefs;
 use crate::theme::{self, HEADER_HEIGHT, Palette, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH};
 
@@ -38,6 +40,7 @@ pub(super) enum RoomAction {
     SetFavourite(bool),
     CopyLink,
     Leave,
+    MarkRead,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -82,6 +85,7 @@ pub struct AppShell {
     pub(super) toast: Option<Toast>,
     pub(super) toast_timer: Option<Task<()>>,
     drag_armed: bool,
+    pub(super) notified: HashSet<SharedString>,
     _subscriptions: Vec<Subscription>,
     _events: Task<()>,
 }
@@ -147,7 +151,9 @@ impl AppShell {
             ),
             cx.observe(&scroller, |_, _, cx| cx.notify()),
             cx.observe_window_appearance(window, |_, window, cx| theme::sync(window, cx)),
+            cx.observe_window_activation(window, |this, window, _| this.read_selected(window)),
         ];
+        Self::open_from_notifications(window, cx);
 
         let (matrix, mut events) = Matrix::start();
         let media = Media::new(matrix.clone());
@@ -195,6 +201,7 @@ impl AppShell {
             toast: None,
             toast_timer: None,
             drag_armed: false,
+            notified: HashSet::new(),
             _subscriptions: subscriptions,
             _events: pump,
         }
@@ -215,6 +222,7 @@ impl AppShell {
                 self.active_space = None;
                 self.close_timeline(cx);
                 self.media.clear(window, cx);
+                self.clear_notifications(cx);
             }
             Event::SigningIn { browser } => {
                 self.phase = Phase::SigningIn { browser };
@@ -224,16 +232,18 @@ impl AppShell {
             Event::SignedIn(account) => {
                 self.phase = Phase::Ready;
                 self.account = Some(account);
+                notify::request_permission();
                 self.focus_handle.focus(window, cx);
                 self.password
                     .update(cx, |state, cx| state.set_value("", window, cx));
             }
             Event::Rooms { rooms, spaces } => {
-                self.rooms = rooms;
+                let previous = std::mem::replace(&mut self.rooms, rooms);
                 self.spaces = spaces;
                 if self.space().is_none() {
                     self.active_space = None;
                 }
+                self.unread_changed(&previous, window, cx);
             }
             Event::Timeline { room_id, rows } => {
                 if self.selected.as_ref() == Some(&room_id) {
@@ -262,6 +272,11 @@ impl AppShell {
             Event::Media { uri, avatar, bytes } => {
                 self.media_loaded(uri, avatar, bytes, window, cx);
             }
+            Event::Notification {
+                room_id,
+                title,
+                body,
+            } => self.show_notification(room_id, title, body, window, cx),
         }
         cx.notify();
     }
@@ -317,6 +332,7 @@ impl AppShell {
             return;
         }
         self.close_timeline(cx);
+        self.dismiss_notification(&room_id, cx);
         self.selected = Some(room_id.clone());
         self.matrix.send(Command::OpenRoom(room_id));
         if self.info_open {
@@ -398,6 +414,7 @@ impl AppShell {
                 self.show_toast("Link copied", false, cx);
             }
             RoomAction::Leave => self.confirm_leave(room_id, window, cx),
+            RoomAction::MarkRead => self.matrix.send(Command::MarkRead(room_id.clone())),
         }
     }
 

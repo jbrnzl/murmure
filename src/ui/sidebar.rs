@@ -190,6 +190,7 @@ impl AppShell {
         let shell = cx.weak_entity();
         let room_id = room.id.clone();
         let favourite = room.section == Section::Favourites;
+        let unread = room.unread > 0 || room.highlight;
         element.context_menu(move |menu, _, _| {
             let item = |label: &'static str, icon: IconName, action: RoomAction| {
                 let (shell, room_id) = (shell.clone(), room_id.clone());
@@ -201,7 +202,14 @@ impl AppShell {
                         });
                     })
             };
-            menu.item(if favourite {
+            menu.when(unread, |menu| {
+                menu.item(item(
+                    "Mark as read",
+                    IconName::CheckCheck,
+                    RoomAction::MarkRead,
+                ))
+            })
+            .item(if favourite {
                 item(
                     "Remove from favourites",
                     IconName::StarOff,

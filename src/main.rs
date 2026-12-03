@@ -1,6 +1,7 @@
 mod flavor;
 mod matrix;
 mod model;
+mod notify;
 mod prefs;
 mod theme;
 mod ui;
@@ -20,6 +21,7 @@ fn main() {
         .with_assets(gpui_kit::assets::AllAssets)
         .run(|cx| {
             gpui_kit::init(cx);
+            cx.set_app_identity(flavor::APP_ID, flavor::APP_NAME);
 
             let mac = cfg!(target_os = "macos");
             cx.bind_keys([
