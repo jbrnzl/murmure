@@ -124,6 +124,8 @@ pub struct Message {
     pub sender_avatar: Option<SharedString>,
     pub preview: Option<ImagePreview>,
     pub attachment: Option<Attachment>,
+    pub highlight: bool,
+    pub readers: Vec<Member>,
 }
 
 impl Message {
@@ -177,6 +179,7 @@ pub fn excerpt(body: &str) -> SharedString {
 #[derive(Clone)]
 pub enum Row {
     LoadOlder,
+    Unread,
     Day {
         key: SharedString,
         label: SharedString,
@@ -192,6 +195,7 @@ impl Row {
     pub fn key(&self) -> &str {
         match self {
             Row::LoadOlder => "load-older",
+            Row::Unread => "unread",
             Row::Day { key, .. } | Row::Message { key, .. } => key,
         }
     }

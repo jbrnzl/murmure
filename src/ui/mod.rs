@@ -7,6 +7,7 @@ mod login;
 mod media;
 mod message;
 mod notifications;
+mod reading;
 mod shell;
 mod sidebar;
 mod staged;
