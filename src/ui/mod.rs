@@ -9,6 +9,7 @@ mod login;
 mod media;
 mod message;
 mod notifications;
+mod panel;
 mod reading;
 mod search;
 mod settings;

@@ -19,6 +19,7 @@ use super::invitation::Invites;
 use super::layer::LayerAction;
 use super::media::Media;
 use super::message::Compose;
+use super::panel::QuickPanel;
 use super::reading::{Typing, unread_index};
 use super::search::Search;
 use super::sidebar::{Filter, ResizeSidebar};
@@ -118,6 +119,7 @@ pub struct AppShell {
     pub(super) toast_timer: Option<Task<()>>,
     drag_armed: bool,
     pub(super) notified: HashSet<SharedString>,
+    pub(super) panel: Option<(AnyWindowHandle, Entity<QuickPanel>)>,
     _subscriptions: Vec<Subscription>,
     _events: Task<()>,
 }
@@ -275,6 +277,7 @@ impl AppShell {
             toast_timer: None,
             drag_armed: false,
             notified: HashSet::new(),
+            panel: None,
             _subscriptions: subscriptions,
             _events: pump,
         }
@@ -298,6 +301,9 @@ impl AppShell {
                 self.discard_drafts(cx);
                 self.media.clear(window, cx);
                 self.clear_notifications(cx);
+                if let Some((handle, _)) = self.panel.take() {
+                    let _ = handle.update(cx, |_, window, _| window.remove_window());
+                }
             }
             Event::SigningIn { browser } => {
                 self.phase = Phase::SigningIn { browser };
@@ -319,6 +325,10 @@ impl AppShell {
                     self.active_space = None;
                 }
                 self.unread_changed(&previous, window, cx);
+                if let Some((_, panel)) = &self.panel {
+                    let rooms = self.rooms.clone();
+                    panel.update(cx, |panel, cx| panel.set_rooms(rooms, cx));
+                }
             }
             Event::Muted { room_id, muted } => {
                 if let Some(room) = self.rooms.iter_mut().find(|room| room.id == room_id) {
@@ -335,6 +345,11 @@ impl AppShell {
                     let rows = self.mark_arrivals(rows, window);
                     self.apply_rows(rows, cx);
                     self.search_rows_changed(cx);
+                }
+            }
+            Event::Panel { room_id, rows } => {
+                if let Some((_, panel)) = &self.panel {
+                    panel.update(cx, |panel, cx| panel.set_rows(&room_id, rows, cx));
                 }
             }
             Event::Thread { root, rows } => {
@@ -375,6 +390,9 @@ impl AppShell {
             }
             Event::Media { uri, kind, bytes } => {
                 self.media_loaded(uri, kind, bytes, window, cx);
+                if let Some((_, panel)) = &self.panel {
+                    panel.update(cx, |panel, cx| panel.refresh(cx));
+                }
             }
             Event::Saved => self.show_toast("Saved", false, cx),
             Event::Notification {

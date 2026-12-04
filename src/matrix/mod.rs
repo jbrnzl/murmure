@@ -36,6 +36,7 @@ pub use verification::Answer;
 
 const OLDER_BATCH: u16 = 40;
 const THREAD_BATCH: u16 = 100;
+const PANEL_BATCH: u16 = 20;
 
 pub enum Command {
     LoginPassword {
@@ -50,6 +51,9 @@ pub enum Command {
     OpenRoom(SharedString),
     OpenThread(MessageId),
     CloseThread,
+    OpenPanel(SharedString),
+    ClosePanel,
+    PanelSend(Outgoing),
     Send(Outgoing),
     Reply {
         to: MessageId,
@@ -111,6 +115,10 @@ pub enum Event {
         spaces: Vec<Space>,
     },
     Timeline {
+        room_id: SharedString,
+        rows: Vec<Row>,
+    },
+    Panel {
         room_id: SharedString,
         rows: Vec<Row>,
     },
@@ -186,8 +194,10 @@ struct Session {
     thread: Option<Arc<Timeline>>,
     verification: Option<verification::Flow>,
     tasks: Vec<JoinHandle<()>>,
+    panel: Option<Arc<Timeline>>,
     timeline_task: Option<JoinHandle<()>>,
     thread_task: Option<JoinHandle<()>>,
+    panel_task: Option<JoinHandle<()>>,
     typing: UnboundedSender<(SdkRoom, bool)>,
 }
 
@@ -211,6 +221,13 @@ impl Session {
         }
         self.timeline = None;
     }
+
+    fn close_panel(&mut self) {
+        if let Some(task) = self.panel_task.take() {
+            task.abort();
+        }
+        self.panel = None;
+    }
 }
 
 impl Drop for Session {
@@ -219,7 +236,8 @@ impl Drop for Session {
             .timeline_task
             .take()
             .into_iter()
-            .chain(self.thread_task.take());
+            .chain(self.thread_task.take())
+            .chain(self.panel_task.take());
         for task in self.tasks.drain(..).chain(open) {
             task.abort();
         }
@@ -293,6 +311,27 @@ async fn run(
             Command::CloseThread => {
                 if let Some(session) = &mut session {
                     session.close_thread();
+                }
+            }
+            Command::OpenPanel(room_id) => {
+                if let Some(session) = &mut session
+                    && let Err(error) = open_panel(session, room_id, &events).await
+                {
+                    let _ = events.send(Event::Error(format!("{error:#}")));
+                }
+            }
+            Command::ClosePanel => {
+                if let Some(session) = &mut session {
+                    session.close_panel();
+                }
+            }
+            Command::PanelSend(body) => {
+                if let Some(timeline) = session.as_ref().and_then(|session| session.panel.clone())
+                    && let Err(error) = timeline
+                        .send(body.into_content().with_relation(None).into())
+                        .await
+                {
+                    let _ = events.send(Event::Error(format!("Could not send: {error}")));
                 }
             }
             Command::Send(body) => {
@@ -682,8 +721,10 @@ async fn try_start_session(
         thread: None,
         verification: None,
         tasks: vec![rooms, profile, session_changes, trust, typing_notices],
+        panel: None,
         timeline_task: None,
         thread_task: None,
+        panel_task: None,
         typing,
     })
 }
@@ -724,6 +765,35 @@ async fn open_room(
     tokio::spawn(async move {
         let _ = timeline.mark_as_read(receipt).await;
     });
+    Ok(())
+}
+
+async fn open_panel(
+    session: &mut Session,
+    room_id: SharedString,
+    events: &UnboundedSender<Event>,
+) -> Result<()> {
+    session.close_panel();
+    let room = known_room(&session.client, &room_id)?;
+    let focus = TimelineFocus::Live {
+        hide_threaded_events: true,
+    };
+    let timeline = Arc::new(room.timeline_builder().with_focus(focus).build().await?);
+    session.panel = Some(timeline.clone());
+    let unread = reading::Unread::capture(&timeline).await;
+    let rows = sync::watch_timeline(timeline.clone(), unread, events.clone(), move |rows| {
+        Event::Panel {
+            room_id: room_id.clone(),
+            rows,
+        }
+    });
+    // A conversation that was never opened holds only its last few messages.
+    let earlier = async move {
+        let _ = timeline.paginate_backwards(PANEL_BATCH).await;
+    };
+    session.panel_task = Some(tokio::spawn(async move {
+        tokio::join!(rows, earlier);
+    }));
     Ok(())
 }
 
@@ -780,6 +850,10 @@ async fn leave_room(session: &mut Session, room_id: &str) -> Result<()> {
         .map(|timeline| timeline.room().room_id());
     if open == Some(room.room_id()) {
         session.close_timeline();
+    }
+    let floating = session.panel.as_ref().map(|panel| panel.room().room_id());
+    if floating == Some(room.room_id()) {
+        session.close_panel();
     }
     Ok(())
 }

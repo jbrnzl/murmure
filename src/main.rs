@@ -42,13 +42,6 @@ fn main() {
                 KeyBinding::new("escape", CancelCompose, None),
             ]);
             cx.on_action(|_: &Quit, cx| cx.quit());
-            cx.on_window_closed(|cx, _| {
-                if cx.windows().is_empty() {
-                    cx.quit();
-                }
-            })
-            .detach();
-
             let bounds = Bounds::centered(None, size(px(1120.), px(740.)), cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -62,10 +55,16 @@ fn main() {
                 ..TitleBar::window_options()
             };
 
-            gpui_kit::open_window(options, cx, |window, cx| {
+            let (main, _) = gpui_kit::open_window(options, cx, |window, cx| {
                 cx.new(|cx| AppShell::new(window, cx))
             })
             .expect("failed to open the main window");
+            cx.on_window_closed(move |cx, _| {
+                if !cx.windows().contains(&main) {
+                    cx.quit();
+                }
+            })
+            .detach();
             cx.activate(true);
         });
 }

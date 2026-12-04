@@ -1,7 +1,8 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex};
-use gpui_kit::{Context, SharedString, SystemNotification, Window, div, prelude::*, px};
+use gpui_kit::{Context, SharedString, Window, div, prelude::*, px};
 
+use super::panel::{self, Notice, Opening};
 use super::shell::AppShell;
 use super::widgets::{hint, icon_button};
 use crate::matrix::Command;
@@ -111,13 +112,29 @@ impl AppShell {
         } else {
             "New message".to_owned()
         };
-        // Tagged by conversation, so a newer message replaces the banner of the previous one.
-        cx.show_system_notification(SystemNotification {
-            tag: room_id,
+        let mut notice = Some(Notice {
+            room_id,
             title: title.into(),
             body: body.into(),
-            actions: Vec::new(),
         });
+        if let Some((handle, panel)) = &self.panel {
+            let _ = handle.update(cx, |_, window, cx| {
+                let notice = notice.take().expect("the notice is shown once");
+                panel.update(cx, |panel, cx| panel.show(notice, window, cx));
+            });
+        }
+        // The panel closes its own window, which leaves a stale handle here.
+        if let Some(notice) = notice {
+            let opening = Opening {
+                notice,
+                rooms: self.rooms.clone(),
+                matrix: self.matrix.clone(),
+                media: self.media.clone(),
+                shell: cx.weak_entity(),
+                main: self.window,
+            };
+            self.panel = panel::open(opening, cx);
+        }
     }
 
     pub(super) fn dismiss_notification(&mut self, room_id: &SharedString, cx: &mut Context<Self>) {
