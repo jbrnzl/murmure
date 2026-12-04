@@ -79,10 +79,19 @@ impl AppShell {
             }
             MessageAction::Thread => self.open_thread(message.id, window, cx),
             MessageAction::PickReaction => self.open_reactions(key, cx),
-            MessageAction::React(key) => self.matrix.send(Command::ToggleReaction {
-                id: message.id,
-                key,
-            }),
+            MessageAction::React(emoji) => {
+                let held = message
+                    .reactions
+                    .iter()
+                    .any(|reaction| reaction.own && reaction.key == emoji);
+                if !held {
+                    self.cheer_reaction(key, emoji.clone(), cx);
+                }
+                self.matrix.send(Command::ToggleReaction {
+                    id: message.id,
+                    key: emoji,
+                });
+            }
             MessageAction::Launch(emoji, slot) => {
                 let held = message
                     .reactions

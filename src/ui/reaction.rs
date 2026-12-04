@@ -1,16 +1,19 @@
+use std::array;
 use std::cell::Cell;
 use std::f32::consts::PI;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex};
 use gpui_kit::{
     AnimationExt as _, App, Bounds, BoxShadow, Context, Div, ElementId, FontWeight, Hsla, Pixels,
-    Point, Rgba, SharedString, SpringAnimation, SpringConfig, WeakEntity, Window, black, div,
-    ease_out_quint, point, prelude::*, px, sampled_easing, size, transparent_black,
+    Point, RenderImage, Rgba, SharedString, SpringAnimation, SpringConfig, WeakEntity, Window,
+    black, div, ease_out_quint, point, prelude::*, px, sampled_easing, size, transparent_black,
 };
 
+use super::gesture::{self, Face, LINE};
 use super::message::{MessageAction, act, is_actionable, more_reactions};
 use super::motion::{BOUNCE, roll};
 use super::shell::AppShell;
@@ -39,6 +42,7 @@ const PILL_WIDTH: Pixels = px(230.);
 const PILL_HEIGHT: Pixels = px(40.);
 const FLOAT_INSET: Pixels = px(6.);
 const GLYPH: f32 = 20.;
+const GROWN: f32 = 1.36;
 const LIFTED: f32 = 25.;
 const APEX: Pixels = px(38.);
 const FLYER: Pixels = px(44.);
@@ -47,7 +51,6 @@ const CHIP_BORDER: Pixels = px(1.5);
 const CHIP_PAD: Pixels = px(6.);
 const CHIP_SLOT: Pixels = px(20.);
 const CHIP_GLYPH: f32 = 15.;
-const LINE: f32 = 1.2;
 
 #[derive(Clone, Copy, Default)]
 struct Spots {
@@ -68,7 +71,7 @@ pub(in crate::ui) struct Reacting {
     open: bool,
     from: f32,
     turned: Option<Instant>,
-    hovered: Option<usize>,
+    hovered: Option<(usize, Instant)>,
     flight: Option<Flight>,
     spots: Rc<Cell<Spots>>,
 }
@@ -108,11 +111,19 @@ struct Flying {
     lift: f32,
     fall: f32,
     shown: f32,
+    tilt: Option<Arc<RenderImage>>,
+    cheer: Option<Face>,
 }
 
 impl Flying {
     fn landed(&self) -> bool {
         self.fall >= 1.
+    }
+
+    // Without a gesture to play in the chip, the flyer stays for a landing pop.
+    fn aloft(&self) -> bool {
+        !self.landed()
+            || self.cheer.is_none() && self.fall < 1. + POP.as_secs_f32() / DROP.as_secs_f32()
     }
 }
 
@@ -123,6 +134,7 @@ pub(in crate::ui) struct ReactionFrame {
     open: bool,
     since: Duration,
     hovered: Option<usize>,
+    faces: [Option<Face>; QUICK_REACTIONS.len()],
     flight: Option<Flying>,
     spots: Rc<Cell<Spots>>,
 }
@@ -176,6 +188,29 @@ impl AppShell {
             at: now,
             seen: None,
         };
+        self.fly(key, flight, now, cx);
+    }
+
+    pub(super) fn cheer_reaction(
+        &mut self,
+        key: &SharedString,
+        emoji: SharedString,
+        cx: &mut Context<Self>,
+    ) {
+        if cx.reduce_motion() {
+            return;
+        }
+        let now = Instant::now();
+        let flight = Flight {
+            emoji,
+            slot: None,
+            at: now,
+            seen: now.checked_sub(DROP),
+        };
+        self.fly(key, flight, now, cx);
+    }
+
+    fn fly(&mut self, key: &SharedString, flight: Flight, now: Instant, cx: &mut Context<Self>) {
         match self.reacting.as_mut().filter(|held| held.key == *key) {
             Some(held) => {
                 if held.open {
@@ -207,14 +242,18 @@ impl AppShell {
             return;
         };
         if hovered {
-            held.hovered = Some(index);
-        } else if held.hovered == Some(index) {
+            held.hovered = Some((index, Instant::now()));
+        } else if held.hovered.is_some_and(|(at, _)| at == index) {
             held.hovered = None;
         }
         cx.notify();
     }
 
-    pub(super) fn reaction_frame(&mut self, window: &mut Window) -> Option<ReactionFrame> {
+    pub(super) fn reaction_frame(
+        &mut self,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<ReactionFrame> {
         let held = self.reacting.as_mut()?;
         let now = Instant::now();
         let (level, moving) = held.level(now);
@@ -236,13 +275,18 @@ impl AppShell {
                     PATIENCE.saturating_sub(since).as_secs_f32() / FADE.as_secs_f32(),
                 ),
             };
-            let done = fall >= 1. + POP.as_secs_f32() / DROP.as_secs_f32() || shown <= 0.;
-            (!done).then(|| Flying {
+            let cheered = flight
+                .seen
+                .and_then(|seen| now.checked_duration_since(seen + DROP));
+            let done = cheered.is_some_and(|since| since >= gesture::span(&flight.emoji));
+            (!done && shown > 0.).then(|| Flying {
                 emoji: flight.emoji.clone(),
                 slot: flight.slot,
                 lift,
                 fall,
                 shown: shown.min(1.),
+                tilt: gesture::tilt(&flight.emoji, (CHIP_GLYPH, LIFTED), window, cx),
+                cheer: gesture::face(&flight.emoji, cheered, (CHIP_GLYPH, CHIP_GLYPH), window, cx),
             })
         });
         if flight.is_none() {
@@ -252,7 +296,19 @@ impl AppShell {
             self.reacting = None;
             return None;
         }
-        if moving || flight.is_some() {
+        let faces = array::from_fn(|index| {
+            if !held.open && level <= 0. {
+                return None;
+            }
+            let since = held
+                .hovered
+                .filter(|(at, _)| *at == index)
+                .map(|(_, since)| now.saturating_duration_since(since));
+            let emoji = SharedString::new_static(QUICK_REACTIONS[index]);
+            gesture::face(&emoji, since, (GLYPH, GLYPH * GROWN), window, cx)
+        });
+        let playing = faces.iter().flatten().any(Face::playing);
+        if moving || flight.is_some() || playing {
             window.request_animation_frame();
         }
         Some(ReactionFrame {
@@ -262,7 +318,8 @@ impl AppShell {
             since: held.turned.map_or(Duration::MAX, |turned| {
                 now.saturating_duration_since(turned)
             }),
-            hovered: held.hovered,
+            hovered: held.hovered.map(|(index, _)| index),
+            faces,
             flight,
             spots: held.spots.clone(),
         })
@@ -343,7 +400,7 @@ impl ReactionFrame {
 
         let cells = QUICK_REACTIONS.iter().enumerate().map(|(index, emoji)| {
             let grow = match self.hovered {
-                Some(hovered) if hovered == index => 1.36,
+                Some(hovered) if hovered == index => GROWN,
                 Some(hovered) if hovered.abs_diff(index) == 1 => 1.12,
                 _ => 1.,
             };
@@ -354,6 +411,8 @@ impl ReactionFrame {
                 .is_some_and(|flight| flight.slot == Some(index));
             let entered = self.entered(index);
             let hovering = shell.clone();
+            let face = self.faces[index].clone();
+            let tint = palette.text;
             div()
                 .id(("quick-reaction", index))
                 .relative()
@@ -380,10 +439,13 @@ impl ReactionFrame {
                     key,
                     MessageAction::Launch((*emoji).into(), Some(index)),
                 ))
-                .child(div().child(*emoji).with_spring(
+                .child(div().with_spring(
                     ("quick-glyph", index),
                     SpringAnimation::new(BOUNCE).to(glyph),
-                    |this, glyph| this.text_size(glyph).line_height(glyph * LINE),
+                    move |this, glyph| {
+                        let emoji = SharedString::new_static(emoji);
+                        this.child(gesture::face_of(&emoji, face.as_ref(), glyph, tint))
+                    },
                 ))
         });
 
@@ -446,9 +508,8 @@ impl ReactionFrame {
                 });
             })
             .child(column);
-        let (Some(flight), Some(origin), Some(bubble)) =
-            (self.flight.as_ref(), spots.origin, spots.bubble)
-        else {
+        let aloft = self.flight.as_ref().filter(|flight| flight.aloft());
+        let (Some(flight), Some(origin), Some(bubble)) = (aloft, spots.origin, spots.bubble) else {
             return stage;
         };
 
@@ -497,10 +558,13 @@ impl ReactionFrame {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(glyph))
-                .line_height(px(glyph * LINE))
                 .opacity(shown)
-                .child(flight.emoji.clone()),
+                .child(gesture::tilted(
+                    &flight.emoji,
+                    flight.tilt.as_ref(),
+                    gesture::TILT * flight.lift.clamp(0., 1.) * (1. - flight.fall.clamp(0., 1.)),
+                    px(glyph),
+                )),
         )
     }
 }
@@ -530,6 +594,8 @@ pub(super) fn reactions(
             .position(|reaction| reaction.key == flight.emoji)
     });
     let landed = flight.is_none_or(|(flight, _)| flight.landed());
+    let aloft = flight.is_some_and(|(flight, _)| flight.aloft());
+    let cheer = flight.and_then(|(flight, _)| flight.cheer.as_ref());
 
     let row = h_flex()
         .flex_wrap()
@@ -560,10 +626,14 @@ pub(super) fn reactions(
             } else {
                 reaction.count
             };
-            let glyph = if emojis::get(&reaction.key).is_some() {
-                CHIP_GLYPH
+            let face = if emojis::get(&reaction.key).is_some() {
+                gesture::face_of(&reaction.key, cheer.filter(|_| aimed), px(CHIP_GLYPH), text)
             } else {
-                12.5
+                div()
+                    .truncate()
+                    .text_size(px(12.5))
+                    .line_height(px(CHIP_GLYPH * LINE))
+                    .child(reaction.key.clone())
             };
             let counter = ElementId::Name(format!("{key} {}", reaction.key).into());
             h_flex()
@@ -588,10 +658,8 @@ pub(super) fn reactions(
                         .justify_center()
                         .min_w(CHIP_SLOT)
                         .max_w(px(140.))
-                        .text_size(px(glyph))
-                        .line_height(px(CHIP_GLYPH * LINE))
-                        .when(aimed, |this| this.opacity(0.))
-                        .child(div().truncate().child(reaction.key.clone())),
+                        .when(aimed && aloft, |this| this.opacity(0.))
+                        .child(face),
                 )
                 .child(
                     roll(counter, count.to_string(), px(18.), window, cx)

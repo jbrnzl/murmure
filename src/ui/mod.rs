@@ -3,6 +3,7 @@ mod conversation;
 mod decode;
 mod emoji;
 mod files;
+mod gesture;
 mod invitation;
 mod layer;
 mod login;

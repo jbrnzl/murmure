@@ -78,7 +78,7 @@ impl AppShell {
         let shell = cx.weak_entity();
         let media = self.media.clone();
         let loading_older = self.loading_older;
-        let reaction = self.reaction_frame(window);
+        let reaction = self.reaction_frame(window, cx);
         let found = self.found();
         let direct = room.direct;
         let timeline = if rows.is_empty() {
