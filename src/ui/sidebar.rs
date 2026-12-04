@@ -13,7 +13,8 @@ use gpui_kit::{
 use super::motion::{BOUNCE, SNAP, rise, roll};
 use super::shell::{AppShell, NewConversation, OpenSettings, RoomAction, ToggleSidebar};
 use super::widgets::{
-    ROW_HEIGHT, ROW_RADIUS, hint_for, icon_button, list_row, list_row_text, shortcut, soft_shadow,
+    ROW_HEIGHT, ROW_RADIUS, avatar_radius, hint_for, icon_button, list_row, list_row_text,
+    shortcut, soft_shadow,
 };
 use crate::model::{Room, Space, Trust};
 use crate::theme::{HEADER_HEIGHT, Palette, SIDEBAR_DEFAULT_WIDTH};
@@ -27,6 +28,10 @@ const DOCK_PAD: Pixels = px(5.);
 const DOCK_BUTTON: Pixels = px(44.);
 const DOCK_GAP: Pixels = px(2.);
 const DOCK_BOTTOM: Pixels = px(16.);
+const PILE: usize = 3;
+const PILE_FACE: Pixels = px(22.);
+const PILE_LAP: Pixels = px(-8.);
+const PILE_SPREAD: Pixels = px(3.);
 
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(super) enum Filter {
@@ -73,18 +78,22 @@ impl AppShell {
         let width = px(self.prefs.sidebar_width);
         let filter = self.filter;
         let turn = self.list_turn;
+        let stacked = self.prefs.stack_muted;
         let mut rows: Vec<AnyElement> = Vec::new();
+        let mut muted: Vec<&Room> = Vec::new();
+        let mut shown = 0;
         let mut chosen = None;
         for invitation in &self.invites.list {
             if !filter.shows(invitation.direct, true) {
                 continue;
             }
             if self.selected.as_ref() == Some(&invitation.id) {
-                chosen = Some(rows.len());
+                chosen = Some(shown);
             }
             let id = SharedString::from(format!("in-{turn}-{}", invitation.id));
             let row = self.render_invitation_row(invitation, &palette, cx);
-            rows.push(rise(id, rows.len(), row).into_any_element());
+            rows.push(rise(id, shown, row).into_any_element());
+            shown += 1;
         }
         for room in &self.rooms {
             let selected = self.selected.as_ref() == Some(&room.id);
@@ -92,18 +101,38 @@ impl AppShell {
             if !self.in_space(room) || !filter.shows(room.direct, is_unread(room) || selected) {
                 continue;
             }
-            if selected {
-                chosen = Some(rows.len());
+            let tucked = stacked && room.muted;
+            if selected && !tucked {
+                chosen = Some(shown);
             }
             let id = SharedString::from(format!("in-{turn}-{}", room.id));
-            let row = self.render_room(room, &palette, cx);
-            rows.push(rise(id, rows.len(), row).into_any_element());
+            let row = rise(id, shown, self.render_room(room, &palette, cx));
+            if room.muted {
+                muted.push(room);
+                // Same spring as the highlight, so it follows the rows it sits under.
+                let slot = div().overflow_hidden().child(row).with_spring(
+                    SharedString::from(format!("tuck-{}", room.id)),
+                    SpringAnimation::new(SNAP).to(!tucked),
+                    |this, phase| {
+                        this.h(ROW_HEIGHT * phase.0.max(0.))
+                            .opacity(phase.0.clamp(0., 1.))
+                    },
+                );
+                rows.push(slot.into_any_element());
+            } else {
+                rows.push(row.into_any_element());
+            }
+            if !tucked {
+                shown += 1;
+            }
         }
-        let empty = rows.is_empty().then(|| match filter {
+        let empty = (shown == 0 && muted.is_empty()).then(|| match filter {
             Filter::Unread => "Nothing unread.",
             _ if self.space().is_some() => "No conversation in this space.",
             _ => "No conversation yet.",
         });
+        let stack =
+            (!muted.is_empty()).then(|| self.render_muted_stack(&muted, &palette, window, cx));
         let highlight = chosen.map(|index| {
             div()
                 .absolute()
@@ -172,6 +201,7 @@ impl AppShell {
                         )
                     })
                     .children(self.render_notifications_hint(&palette, cx))
+                    .children(stack)
                     .child(
                         v_flex()
                             .relative()
@@ -486,6 +516,156 @@ impl AppShell {
                         }))
                     })
             }))
+    }
+
+    fn render_muted_stack(
+        &self,
+        muted: &[&Room],
+        palette: &Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Palette {
+            raised,
+            raised_border,
+            control,
+            selected,
+            text_muted,
+            text_faint,
+            ..
+        } = *palette;
+        let on = self.prefs.stack_muted;
+        let unread: u64 = muted
+            .iter()
+            .filter(|room| is_unread(room))
+            .map(|room| room.unread.max(1))
+            .sum();
+        let mention = muted.iter().any(|room| room.highlight);
+        let more = muted.len().saturating_sub(PILE);
+        let faces: Vec<Div> = muted
+            .iter()
+            .take(PILE)
+            .map(|room| {
+                div()
+                    .flex_shrink_0()
+                    .p(px(1.5))
+                    .rounded(avatar_radius(PILE_FACE + px(3.), room.direct))
+                    .bg(raised)
+                    .child(self.media.avatar(
+                        room.avatar.as_ref(),
+                        &room.name,
+                        PILE_FACE,
+                        room.direct,
+                    ))
+            })
+            .collect();
+        let badge = (unread > 0).then(|| {
+            let (fill, ink) = if mention {
+                (palette.accent, palette.on_accent)
+            } else {
+                (selected, text_muted)
+            };
+            roll("muted-unread", unread.to_string(), px(18.), window, cx)
+                .flex_shrink_0()
+                .px(px(6.))
+                .rounded_full()
+                .bg(fill)
+                .text_size(px(11.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(ink)
+        });
+        let pile = h_flex().min_w_0().gap_1p5().with_spring(
+            "muted-pile",
+            SpringAnimation::new(BOUNCE).to(on),
+            move |this, phase| {
+                let level = phase.0.max(0.);
+                let lap = PILE_SPREAD + (PILE_LAP - PILE_SPREAD) * level;
+                this.opacity(level.min(1.))
+                    .child(
+                        h_flex().children(
+                            faces
+                                .into_iter()
+                                .enumerate()
+                                .map(|(index, face)| face.when(index > 0, |this| this.ml(lap))),
+                        ),
+                    )
+                    .when(more > 0, |this| {
+                        this.child(
+                            div()
+                                .flex_shrink_0()
+                                .text_size(px(11.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(text_faint)
+                                .child(format!("+{more}")),
+                        )
+                    })
+                    .children(badge)
+            },
+        );
+        let knob = div()
+            .absolute()
+            .top(px(2.))
+            .size(px(18.))
+            .rounded_full()
+            .bg(palette.on_ink)
+            .with_spring(
+                "muted-knob",
+                SpringAnimation::new(BOUNCE).to(px(if on { 18. } else { 2. })),
+                |this, left| this.left(left),
+            );
+
+        h_flex()
+            .id("stack-muted")
+            .flex_shrink_0()
+            .gap_2()
+            .h(px(46.))
+            .pl(px(8.))
+            .pr_3()
+            .mb(px(6.))
+            .rounded_full()
+            .bg(raised)
+            .border_1()
+            .border_color(raised_border)
+            .shadow(soft_shadow())
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.prefs.stack_muted = !this.prefs.stack_muted;
+                this.save_prefs(cx);
+            }))
+            .child(
+                div()
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .justify_center()
+                    .size(px(30.))
+                    .rounded_full()
+                    .bg(control)
+                    .child(
+                        Icon::new(IconName::BellOff)
+                            .size(px(14.))
+                            .text_color(text_muted),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(13.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child("Stack muted"),
+            )
+            .child(pile)
+            .child(div().flex_1())
+            .child(
+                div()
+                    .relative()
+                    .flex_shrink_0()
+                    .w(px(38.))
+                    .h(px(22.))
+                    .rounded_full()
+                    .bg(palette.ink.opacity(if on { 1. } else { 0.2 }))
+                    .child(knob),
+            )
+            .into_any_element()
     }
 
     fn render_room(

@@ -24,6 +24,7 @@ pub struct Prefs {
     pub notification_text: bool,
     pub typing_notices: bool,
     pub read_receipts: bool,
+    pub stack_muted: bool,
 }
 
 impl Default for Prefs {
@@ -36,6 +37,7 @@ impl Default for Prefs {
             notification_text: true,
             typing_notices: true,
             read_receipts: true,
+            stack_muted: true,
         }
     }
 }
