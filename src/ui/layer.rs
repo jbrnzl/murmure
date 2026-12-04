@@ -9,6 +9,7 @@ use gpui_kit::{
 };
 
 use super::media::Media;
+use super::search::FindInConversation;
 use super::shell::{AppShell, NewConversation, OpenSettings, ToggleLayer};
 use crate::matrix::Command;
 use crate::model::Trust;
@@ -19,6 +20,7 @@ pub(super) enum LayerAction {
     OpenRoom(SharedString),
     StartChat(String),
     ToggleInfo,
+    Find,
     SetFavourite(bool),
     SetMuted(bool),
     Verify,
@@ -176,6 +178,11 @@ impl AppShell {
             LayerAction::OpenRoom(room_id) => self.select_room(room_id, cx),
             LayerAction::StartChat(user_id) => self.matrix.send(Command::StartChat(user_id)),
             LayerAction::ToggleInfo => self.toggle_info(cx),
+            LayerAction::Find => {
+                self.close_layer(window, cx);
+                self.find_in_conversation(&FindInConversation, window, cx);
+                return;
+            }
             LayerAction::SetFavourite(favourite) => {
                 if let Some(room_id) = self.selected.clone() {
                     self.matrix
@@ -256,6 +263,13 @@ impl AppShell {
             let commands: Vec<_> = [
                 self.room().is_some().then(|| {
                     LayerRow::command(info, IconName::PanelRight, LayerAction::ToggleInfo)
+                }),
+                self.room().is_some().then(|| {
+                    LayerRow::command(
+                        "Search in this conversation",
+                        IconName::Search,
+                        LayerAction::Find,
+                    )
                 }),
                 favourite.map(|favourite| {
                     if favourite {

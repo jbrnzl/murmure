@@ -35,6 +35,7 @@ use crate::model::{Account, Invitation, Member, Room, Row, Space, Trust, Verifyi
 pub use verification::Answer;
 
 const OLDER_BATCH: u16 = 40;
+const THREAD_BATCH: u16 = 100;
 
 pub enum Command {
     LoginPassword {
@@ -753,12 +754,14 @@ async fn open_thread(
             rows,
         }
     });
-    session.thread_task = Some(tokio::spawn(rows));
-
-    tokio::spawn(async move {
-        let _ = timeline.paginate_backwards(OLDER_BATCH).await;
+    // A thread timeline never says where it starts, so it is loaded whole.
+    let load = async move {
+        while let Ok(false) = timeline.paginate_backwards(THREAD_BATCH).await {}
         let _ = timeline.mark_as_read(receipt).await;
-    });
+    };
+    session.thread_task = Some(tokio::spawn(async move {
+        tokio::join!(rows, load);
+    }));
     Ok(())
 }
 

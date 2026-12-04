@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use gpui_kit::SharedString;
 use matrix_sdk::Room as SdkRoom;
+use matrix_sdk::ruma::events::receipt::{Receipt, ReceiptThread, ReceiptType};
 use matrix_sdk::ruma::{OwnedEventId, OwnedUserId, UserId};
 use matrix_sdk_ui::eyeball_im::Vector;
 use matrix_sdk_ui::timeline::{EventTimelineItem, Timeline, TimelineItem};
@@ -34,10 +35,11 @@ impl Unread {
         {
             Some(event_id) => Some(event_id),
             // The receipt can point to an event that the timeline has not loaded yet.
-            None => timeline
+            None if timeline.is_threaded() => timeline
                 .latest_user_read_receipt(own_user)
                 .await
                 .map(|(event_id, _)| event_id),
+            None => stored_receipt(timeline.room()).await,
         };
         Self {
             mark: read.map_or(Mark::Absent, Mark::After),
@@ -90,6 +92,24 @@ impl Unread {
         }
         self.passed = false;
     }
+}
+
+/// A message of one's own in a thread counts as a receipt that the conversation never loads.
+async fn stored_receipt(room: &SdkRoom) -> Option<OwnedEventId> {
+    let mut latest: Option<(OwnedEventId, Receipt)> = None;
+    for kind in [ReceiptType::Read, ReceiptType::ReadPrivate] {
+        for thread in [ReceiptThread::Main, ReceiptThread::Unthreaded] {
+            let stored = room.load_user_receipt(kind.clone(), &thread, room.own_user_id());
+            if let Ok(Some(receipt)) = stored.await
+                && latest
+                    .as_ref()
+                    .is_none_or(|(_, held)| held.ts < receipt.1.ts)
+            {
+                latest = Some(receipt);
+            }
+        }
+    }
+    latest.map(|(event_id, _)| event_id)
 }
 
 #[derive(Default)]

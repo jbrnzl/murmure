@@ -423,7 +423,7 @@ fn timeline_rows(
     }
 
     let mut rows = group_pictures(rows);
-    if !reached_start && !rows.is_empty() {
+    if !reached_start && !threaded && !rows.is_empty() {
         rows.insert(0, Row::LoadOlder);
     }
     rows
