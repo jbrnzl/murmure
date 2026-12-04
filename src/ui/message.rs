@@ -28,6 +28,7 @@ const STRIP_HEIGHT: Pixels = px(34.);
 #[derive(Clone)]
 pub(super) enum MessageAction {
     Reply,
+    Thread,
     PickReaction,
     React(SharedString),
     Copy,
@@ -70,6 +71,7 @@ impl AppShell {
                 self.composer
                     .update(cx, |state, cx| state.focus(window, cx));
             }
+            MessageAction::Thread => self.open_thread(message.id, window, cx),
             MessageAction::PickReaction => self.reacting = Some(key.clone()),
             MessageAction::React(key) => self.matrix.send(Command::ToggleReaction {
                 id: message.id,
@@ -148,8 +150,13 @@ impl AppShell {
             self.close_settings(window, cx);
         } else if self.close_popups(window, cx) || self.reacting.take().is_some() {
             cx.notify();
+        } else if self.search.is_some() {
+            self.close_search(cx);
+            self.focus_conversation(window, cx);
         } else if !matches!(self.compose, Compose::Message) {
             self.cancel_compose(window, cx);
+        } else if self.thread.is_some() {
+            self.close_thread(cx);
         } else {
             cx.propagate();
         }
@@ -454,6 +461,14 @@ pub(super) fn action_bar(
                 MessageAction::Reply,
             ))
         })
+        .when(message.can_thread, |this| {
+            this.child(button(
+                "thread",
+                IconName::MessagesSquare,
+                "Reply in thread",
+                MessageAction::Thread,
+            ))
+        })
         .child(button(
             "react",
             IconName::FaceSlightlySmilingPlus,
@@ -490,8 +505,9 @@ pub(super) fn message_menu(
     shell: &WeakEntity<AppShell>,
 ) -> ContextMenu<Stateful<Div>> {
     let (shell, key) = (shell.clone(), key.clone());
-    let (can_reply, editable, own, copyable, saveable) = (
+    let (can_reply, can_thread, editable, own, copyable, saveable) = (
         message.can_reply,
+        message.can_thread,
         message.editable,
         message.own,
         !message.file,
@@ -505,6 +521,12 @@ pub(super) fn message_menu(
         };
         let menu = if can_reply {
             menu.item(item("Reply", IconName::Reply, MessageAction::Reply))
+        } else {
+            menu
+        };
+        let menu = if can_thread {
+            let thread = MessageAction::Thread;
+            menu.item(item("Reply in thread", IconName::MessagesSquare, thread))
         } else {
             menu
         };

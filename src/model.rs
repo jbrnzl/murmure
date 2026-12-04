@@ -83,6 +83,12 @@ pub struct Quote {
 }
 
 #[derive(Clone)]
+pub struct Thread {
+    pub replies: u32,
+    pub latest: Option<Quote>,
+}
+
+#[derive(Clone)]
 pub struct Reaction {
     pub key: SharedString,
     pub count: usize,
@@ -105,6 +111,8 @@ pub struct Message {
     pub edited: bool,
     pub redacted: bool,
     pub reply: Option<Quote>,
+    pub thread: Option<Thread>,
+    pub can_thread: bool,
     pub reactions: Vec<Reaction>,
     pub sender_avatar: Option<SharedString>,
     pub preview: Option<ImagePreview>,

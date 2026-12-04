@@ -275,7 +275,7 @@ impl AppShell {
         self.suggest = None;
         self.suggest_dismissed = None;
         self.emoji_target = None;
-        let Some(room_id) = self.selected.clone() else {
+        let Some(room_id) = self.draft_key() else {
             return;
         };
         let staged = std::mem::take(&mut self.staged);
@@ -301,10 +301,7 @@ impl AppShell {
     }
 
     pub(super) fn restore_draft(&mut self, cx: &mut Context<Self>) {
-        let draft = self
-            .selected
-            .as_ref()
-            .and_then(|room_id| self.drafts.remove(room_id));
+        let draft = self.draft_key().and_then(|key| self.drafts.remove(&key));
         let Some(draft) = draft else {
             return;
         };
@@ -316,8 +313,13 @@ impl AppShell {
     }
 
     pub(super) fn discard_draft(&mut self, room_id: &SharedString, cx: &mut Context<Self>) {
-        if let Some(draft) = self.drafts.remove(room_id) {
-            staged::discard(draft.staged, cx);
+        let threads = format!("{room_id}/");
+        let held = |key: &&SharedString| *key == room_id || key.starts_with(&threads);
+        let keys: Vec<_> = self.drafts.keys().filter(held).cloned().collect();
+        for key in keys {
+            if let Some(draft) = self.drafts.remove(&key) {
+                staged::discard(draft.staged, cx);
+            }
         }
     }
 

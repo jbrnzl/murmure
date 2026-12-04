@@ -20,8 +20,10 @@ use super::layer::LayerAction;
 use super::media::Media;
 use super::message::Compose;
 use super::reading::{Typing, unread_index};
+use super::search::Search;
 use super::sidebar::{Filter, ResizeSidebar};
 use super::staged::Staged;
+use super::thread::ThreadView;
 use super::toast::Toast;
 use super::verify::VerifyUi;
 use super::viewer::Viewer;
@@ -74,6 +76,9 @@ pub struct AppShell {
     pub(super) active_space: Option<SharedString>,
     pub(super) filter: Filter,
     pub(super) selected: Option<SharedString>,
+    pub(super) thread: Option<ThreadView>,
+    pub(super) search: Option<Search>,
+    pub(super) search_input: Entity<InputState>,
     pub(super) rows: Rc<Vec<Row>>,
     pub(super) loading_older: bool,
     pub(super) timeline_loaded: bool,
@@ -146,6 +151,8 @@ impl AppShell {
         });
         let scroller = cx.new(|cx| MessageScrollerState::new(0, cx));
         let command = cx.new(|cx| CommandState::new(window, cx));
+        let search_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search in this conversation"));
         let emoji = cx.new(|cx| EmojiPicker::new(window, cx));
 
         let submit_login = |this: &mut Self,
@@ -183,6 +190,7 @@ impl AppShell {
                 cx.notify();
             }),
             cx.subscribe_in(&emoji, window, Self::emoji_picked),
+            cx.subscribe_in(&search_input, window, Self::search_typed),
             cx.observe(&scroller, |_, _, cx| cx.notify()),
             cx.observe_window_appearance(window, |this, window, cx| {
                 theme::sync(this.prefs.appearance, window, cx)
@@ -225,6 +233,9 @@ impl AppShell {
             active_space: None,
             filter: Filter::default(),
             selected: None,
+            thread: None,
+            search: None,
+            search_input,
             rows: Rc::new(Vec::new()),
             loading_older: false,
             timeline_loaded: false,
@@ -317,9 +328,23 @@ impl AppShell {
                 self.unread_changed(&rooms, window, cx);
             }
             Event::Timeline { room_id, rows } => {
-                if self.selected.as_ref() == Some(&room_id) {
+                if self.selected.as_ref() != Some(&room_id) {
+                } else if let Some(thread) = &mut self.thread {
+                    thread.behind = Rc::new(rows);
+                } else {
                     let rows = self.mark_arrivals(rows, window);
                     self.apply_rows(rows, cx);
+                    self.search_rows_changed(cx);
+                }
+            }
+            Event::Thread { root, rows } => {
+                if self
+                    .thread
+                    .as_ref()
+                    .is_some_and(|thread| thread.root == root)
+                {
+                    self.apply_rows(rows, cx);
+                    self.search_rows_changed(cx);
                 }
             }
             Event::Members { room_id, members } => {
@@ -345,6 +370,7 @@ impl AppShell {
             Event::Verifying(step) => self.show_verifying(step, window, cx),
             Event::Error(message) => {
                 self.loading_older = false;
+                self.stop_seeking();
                 self.show_toast(message, true, cx);
             }
             Event::Media { uri, kind, bytes } => {
@@ -408,6 +434,7 @@ impl AppShell {
 
     pub(super) fn select_room(&mut self, room_id: SharedString, cx: &mut Context<Self>) {
         if self.selected.as_ref() == Some(&room_id) {
+            self.close_thread(cx);
             return;
         }
         self.close_timeline(cx);
@@ -576,6 +603,8 @@ impl AppShell {
     pub(super) fn close_timeline(&mut self, cx: &mut Context<Self>) {
         self.stash_draft(cx);
         self.selected = None;
+        self.thread = None;
+        self.search = None;
         self.rows = Rc::new(Vec::new());
         self.timeline_loaded = false;
         self.loading_older = false;
@@ -732,6 +761,7 @@ impl Render for AppShell {
             .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(cx.listener(Self::toggle_info_action))
             .on_action(cx.listener(Self::open_settings))
+            .on_action(cx.listener(Self::find_in_conversation))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key != "escape" {
                     return;

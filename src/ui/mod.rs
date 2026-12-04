@@ -10,14 +10,17 @@ mod media;
 mod message;
 mod notifications;
 mod reading;
+mod search;
 mod settings;
 mod shell;
 mod sidebar;
 mod staged;
+mod thread;
 mod toast;
 mod verify;
 mod viewer;
 mod widgets;
 
 pub use message::CancelCompose;
+pub use search::FindInConversation;
 pub use shell::{AppShell, NewConversation, OpenSettings, ToggleInfo, ToggleLayer, ToggleSidebar};

@@ -29,7 +29,7 @@ use super::invites::{self, DirectInvites};
 use super::reading::{Readers, Unread};
 use super::{Event, MediaRequest, html};
 use crate::model::{
-    Attachment, ImagePreview, Member, Message, Quote, Reaction, Room, Row, Space, excerpt,
+    Attachment, ImagePreview, Member, Message, Quote, Reaction, Room, Row, Space, Thread, excerpt,
     plain_text,
 };
 
@@ -53,10 +53,12 @@ pub async fn watch_rooms(service: Arc<RoomListService>, events: UnboundedSender<
 
     let mut items = Vector::new();
     let mut direct_invites = DirectInvites::default();
+    let mut previewed = HashSet::new();
     while let Some(diffs) = stream.next().await {
         for diff in diffs {
             diff.apply(&mut items);
         }
+        preview_rooms(&items, &mut previewed).await;
         let mut rooms = Vec::with_capacity(items.len());
         let mut space_rooms = Vec::new();
         let mut invitations = Vec::new();
@@ -76,6 +78,21 @@ pub async fn watch_rooms(service: Arc<RoomListService>, events: UnboundedSender<
             || events.send(Event::Invitations(invitations)).is_err()
         {
             break;
+        }
+    }
+}
+
+/// A room's last message is only kept up to date once the room is listened to.
+async fn preview_rooms(
+    items: &Vector<matrix_sdk_ui::room_list_service::RoomListItem>,
+    previewed: &mut HashSet<OwnedRoomId>,
+) {
+    for item in items {
+        if item.state() != RoomState::Joined || !previewed.insert(item.room_id().to_owned()) {
+            continue;
+        }
+        if let Some(latest_events) = item.client().latest_events().await {
+            let _ = latest_events.listen_to_room(item.room_id()).await;
         }
     }
 }
@@ -241,21 +258,19 @@ fn room_avatar(room: &SdkRoom, direct: bool) -> Option<SharedString> {
 
 pub async fn watch_timeline(
     timeline: Arc<Timeline>,
-    room_id: SharedString,
     mut unread: Unread,
     events: UnboundedSender<Event>,
+    event: impl Fn(Vec<Row>) -> Event,
 ) {
     let own_user = timeline.room().own_user_id().to_owned();
+    let threaded = timeline.is_threaded();
     let mut quotes_requested = HashSet::new();
     let mut readers = Readers::default();
     let (mut items, stream) = timeline.subscribe().await;
     pin_mut!(stream);
     loop {
-        let event = Event::Timeline {
-            room_id: room_id.clone(),
-            rows: timeline_rows(&items, &own_user, &readers, &mut unread),
-        };
-        if events.send(event).is_err() {
+        let rows = timeline_rows(&items, &own_user, &readers, &mut unread, threaded);
+        if events.send(event(rows)).is_err() {
             break;
         }
         // Rows go out first with the names at hand, so a large room does not open late.
@@ -302,6 +317,7 @@ fn timeline_rows(
     own_user: &UserId,
     readers: &Readers,
     unread: &mut Unread,
+    threaded: bool,
 ) -> Vec<Row> {
     let mut rows = Vec::with_capacity(items.len() + 2);
     let mut reached_start = false;
@@ -378,6 +394,8 @@ fn timeline_rows(
                 edited: message.is_some_and(TimelineMessage::is_edited),
                 redacted: matches!(content.kind, MsgLikeKind::Redacted),
                 reply: quote(content),
+                thread: thread(content).filter(|_| !threaded),
+                can_thread: !threaded && message.is_some() && event.can_be_replied_to(),
                 reactions: reactions(event, own_user),
                 sender_avatar: sender_avatar(event),
                 preview: image_preview(event),
@@ -416,6 +434,7 @@ fn joins_album(message: &Message) -> bool {
     message.preview.as_ref().is_some_and(bare)
         && !message.redacted
         && message.reply.is_none()
+        && message.thread.is_none()
         && message.reactions.is_empty()
 }
 
@@ -541,6 +560,25 @@ fn quote(content: &MsgLikeContent) -> Option<Quote> {
         },
         TimelineDetails::Error(_) => placeholder("Message unavailable"),
         _ => placeholder("Loading…"),
+    })
+}
+
+fn thread(content: &MsgLikeContent) -> Option<Thread> {
+    let summary = content.thread_summary.as_ref()?;
+    let latest = match &summary.latest_event {
+        TimelineDetails::Ready(event) => Some(Quote {
+            sender: profile_name(&event.sender_profile, &event.sender).into(),
+            excerpt: match &event.content {
+                TimelineItemContent::MsgLike(content) => preview_text(content),
+                _ => None,
+            }
+            .map_or("Message".into(), |text| excerpt(&text)),
+        }),
+        _ => None,
+    };
+    Some(Thread {
+        replies: summary.num_replies,
+        latest,
     })
 }
 

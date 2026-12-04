@@ -6,8 +6,8 @@ use gpui_kit::component::message_scroller::MessageScroller;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, App, BoxShadow, Context, Div, ExternalPaths,
-    FontWeight, MouseButton, Pixels, SharedString, Stateful, StyleRefinement, WeakEntity, Window,
-    black, div, ease_out_quint, prelude::*, px, transparent_black,
+    FontWeight, Hsla, MouseButton, Pixels, SharedString, Stateful, StyleRefinement, WeakEntity,
+    Window, black, div, ease_out_quint, prelude::*, px, transparent_black,
 };
 
 use super::composer::{EmojiTarget, mention_token};
@@ -19,6 +19,7 @@ use super::message::{
 };
 use super::reading::{receipts, unread_divider};
 use super::shell::{AppShell, ToggleInfo};
+use super::thread::thread_chip;
 use super::widgets::{hint, hint_for, icon_button};
 use crate::model::{Member, Message, Room, Row};
 use crate::theme::{HEADER_HEIGHT, Palette, SHEET_RADIUS};
@@ -65,22 +66,28 @@ impl AppShell {
         let media = self.media.clone();
         let loading_older = self.loading_older;
         let reacting = self.reacting.clone();
+        let found = self.found();
         let direct = room.direct;
         let timeline = if rows.is_empty() {
-            placeholder("No messages yet", &palette).into_any_element()
+            let text = if self.thread.is_some() {
+                "Loading the thread…"
+            } else {
+                "No messages yet"
+            };
+            placeholder(text, &palette).into_any_element()
         } else {
             MessageScroller::new("timeline", self.scroller.clone(), move |index, _, cx| {
                 let palette = Palette::of(cx);
                 match rows.get(index) {
-                    Some(row) => render_row(
-                        row,
-                        &palette,
-                        loading_older,
-                        direct,
-                        &shell,
-                        &media,
-                        reacting.as_ref(),
-                    ),
+                    Some(row) => {
+                        let state = RowState {
+                            loading_older,
+                            direct,
+                            reacting: reacting.as_ref(),
+                            found: found.as_ref(),
+                        };
+                        render_row(row, state, &palette, &shell, &media)
+                    }
                     None => div().into_any_element(),
                 }
             })
@@ -94,40 +101,44 @@ impl AppShell {
 
         let info_open = self.info_open;
         let drop_tint = palette.accent.opacity(0.07);
-        sheet.child(self.render_header(&room, &palette, cx)).child(
-            h_flex()
-                .flex_1()
-                .min_h_0()
-                .items_stretch()
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(drop_tint))
-                        .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
-                            this.stage_paths(paths.paths().to_vec(), cx);
-                        }))
-                        .child(timeline)
-                        .child(self.render_composer(&palette, cx)),
-                )
-                .when(info_open, |this| {
-                    this.child(
-                        div()
-                            .id("room-info-slot")
-                            .flex()
-                            .flex_shrink_0()
-                            .justify_end()
-                            .overflow_hidden()
-                            .child(room_info(&room, &self.members, &self.media, &palette))
-                            .with_animation(
-                                "room-info-in",
-                                Animation::new(Duration::from_millis(220))
-                                    .with_easing(ease_out_quint()),
-                                |this, delta| this.w(INFO_WIDTH * delta).opacity(delta),
-                            ),
+        let find = self.render_find(&palette, cx);
+        sheet
+            .child(self.render_header(&room, &palette, cx))
+            .children(find)
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .items_stretch()
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(drop_tint))
+                            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                                this.stage_paths(paths.paths().to_vec(), cx);
+                            }))
+                            .child(timeline)
+                            .child(self.render_composer(&palette, cx)),
                     )
-                }),
-        )
+                    .when(info_open, |this| {
+                        this.child(
+                            div()
+                                .id("room-info-slot")
+                                .flex()
+                                .flex_shrink_0()
+                                .justify_end()
+                                .overflow_hidden()
+                                .child(room_info(&room, &self.members, &self.media, &palette))
+                                .with_animation(
+                                    "room-info-in",
+                                    Animation::new(Duration::from_millis(220))
+                                        .with_easing(ease_out_quint()),
+                                    |this, delta| this.w(INFO_WIDTH * delta).opacity(delta),
+                                ),
+                        )
+                    }),
+            )
     }
 
     fn render_header(
@@ -140,8 +151,9 @@ impl AppShell {
             control, selected, ..
         } = *palette;
         let info_open = self.info_open;
+        let threaded = self.thread.is_some();
 
-        let members = (!room.direct).then(|| match room.members {
+        let members = (!room.direct && !threaded).then(|| match room.members {
             1 => "1 member".to_owned(),
             count => format!("{count} members"),
         });
@@ -160,19 +172,53 @@ impl AppShell {
                 window.prevent_default();
                 cx.stop_propagation();
             })
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_info(cx)))
-            .child(
-                self.media
-                    .avatar(room.avatar.as_ref(), &room.name, px(20.), room.direct),
-            )
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(13.5))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(room.name.clone()),
-            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if threaded {
+                    this.close_thread(cx)
+                } else {
+                    this.toggle_info(cx)
+                }
+            }))
+            .map(|this| {
+                if threaded {
+                    this.pl_2p5()
+                        .child(
+                            Icon::new(IconName::ArrowLeft)
+                                .size_3p5()
+                                .text_color(palette.text_muted),
+                        )
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .text_size(px(13.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child("Thread"),
+                        )
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(12.5))
+                                .text_color(palette.text_muted)
+                                .child(room.name.clone()),
+                        )
+                } else {
+                    this.child(self.media.avatar(
+                        room.avatar.as_ref(),
+                        &room.name,
+                        px(20.),
+                        room.direct,
+                    ))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(13.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(room.name.clone()),
+                    )
+                }
+            })
             .when_some(members, |this, members| {
                 this.child(
                     div()
@@ -182,7 +228,7 @@ impl AppShell {
                         .child(members),
                 )
             })
-            .when(room.encrypted, |this| {
+            .when(room.encrypted && !threaded, |this| {
                 this.child(
                     Icon::new(IconName::Lock)
                         .size_3()
@@ -485,21 +531,37 @@ fn placeholder(text: &'static str, palette: &Palette) -> impl IntoElement + use<
 }
 
 fn lane(content: impl IntoElement) -> Div {
+    marked_lane(content, None)
+}
+
+fn marked_lane(content: impl IntoElement, mark: Option<Hsla>) -> Div {
+    let inner = div().w_full().max_w(LANE).px_3().child(content);
     h_flex()
         .justify_center()
         .px_3()
-        .child(div().w_full().max_w(LANE).px_3().child(content))
+        .child(inner.when_some(mark, |this, mark| this.py(px(2.)).rounded(px(14.)).bg(mark)))
+}
+
+struct RowState<'a> {
+    loading_older: bool,
+    direct: bool,
+    reacting: Option<&'a SharedString>,
+    found: Option<&'a SharedString>,
 }
 
 fn render_row(
     row: &Row,
+    state: RowState,
     palette: &Palette,
-    loading_older: bool,
-    direct: bool,
     shell: &WeakEntity<AppShell>,
     media: &Media,
-    reacting: Option<&SharedString>,
 ) -> AnyElement {
+    let RowState {
+        loading_older,
+        direct,
+        reacting,
+        found,
+    } = state;
     match row {
         Row::LoadOlder => {
             let shell = shell.clone();
@@ -555,6 +617,7 @@ fn render_row(
                 ends_group: *ends_group,
                 direct,
                 reacting: reacting == Some(key),
+                found: found == Some(key),
             };
             let row = render_message(key, message, shape, palette, media, shell);
             if is_actionable(message) {
@@ -574,6 +637,7 @@ fn render_row(
                 ends_group: *ends_group,
                 direct,
                 reacting: false,
+                found: items.iter().any(|(key, _)| found == Some(key)),
             };
             render_album(key, items, shape, palette, media, shell).into_any_element()
         }
@@ -586,6 +650,7 @@ struct Shape {
     ends_group: bool,
     direct: bool,
     reacting: bool,
+    found: bool,
 }
 
 fn bubble(message: &Message, palette: &Palette) -> Div {
@@ -700,6 +765,7 @@ fn render_message(
         content,
         bar,
         reactions,
+        thread: thread_chip(key, message, palette, shell),
     };
     frame(key, message, parts, shape, palette, media)
 }
@@ -750,6 +816,7 @@ fn render_album(
         content,
         bar: None,
         reactions: None,
+        thread: None,
     };
     frame(key, last, parts, shape, palette, media)
 }
@@ -758,6 +825,7 @@ struct Parts {
     content: Div,
     bar: Option<AnyElement>,
     reactions: Option<Div>,
+    thread: Option<Stateful<Div>>,
 }
 
 fn frame(
@@ -874,9 +942,11 @@ fn frame(
         })
         .child(line)
         .children(parts.reactions.map(|reactions| reactions.pl(inset)))
+        .children(parts.thread.map(|thread| div().pl(inset).child(thread)))
         .children(footer);
 
+    let mark = shape.found.then(|| palette.accent.opacity(0.12));
     message_row(key)
         .pt(if leads_group { px(10.) } else { px(3.) })
-        .child(lane(column))
+        .child(marked_lane(column, mark))
 }

@@ -13,7 +13,8 @@ use gpui_kit::{
 };
 
 use ui::{
-    AppShell, CancelCompose, NewConversation, OpenSettings, ToggleInfo, ToggleLayer, ToggleSidebar,
+    AppShell, CancelCompose, FindInConversation, NewConversation, OpenSettings, ToggleInfo,
+    ToggleLayer, ToggleSidebar,
 };
 
 actions!(murmure, [Quit]);
@@ -33,6 +34,11 @@ fn main() {
                 KeyBinding::new(if mac { "cmd-s" } else { "ctrl-s" }, ToggleSidebar, None),
                 KeyBinding::new(if mac { "cmd-i" } else { "ctrl-i" }, ToggleInfo, None),
                 KeyBinding::new(if mac { "cmd-," } else { "ctrl-," }, OpenSettings, None),
+                KeyBinding::new(
+                    if mac { "cmd-f" } else { "ctrl-f" },
+                    FindInConversation,
+                    None,
+                ),
                 KeyBinding::new("escape", CancelCompose, None),
             ]);
             cx.on_action(|_: &Quit, cx| cx.quit());

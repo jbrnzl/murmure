@@ -25,7 +25,7 @@ use matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType;
 use matrix_sdk::ruma::{RoomId, UserId};
 use matrix_sdk::{Client, Room as SdkRoom, RoomMemberships, SessionChange};
 use matrix_sdk_ui::sync_service::SyncService;
-use matrix_sdk_ui::timeline::{RoomExt as _, Timeline};
+use matrix_sdk_ui::timeline::{RoomExt as _, Timeline, TimelineFocus};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::JoinHandle;
 
@@ -47,6 +47,8 @@ pub enum Command {
     },
     CancelLogin,
     OpenRoom(SharedString),
+    OpenThread(MessageId),
+    CloseThread,
     Send(Outgoing),
     Reply {
         to: MessageId,
@@ -109,6 +111,10 @@ pub enum Event {
     },
     Timeline {
         room_id: SharedString,
+        rows: Vec<Row>,
+    },
+    Thread {
+        root: SharedString,
         rows: Vec<Row>,
     },
     Members {
@@ -176,15 +182,44 @@ struct Session {
     client: Client,
     sync_service: Arc<SyncService>,
     timeline: Option<Arc<Timeline>>,
+    thread: Option<Arc<Timeline>>,
     verification: Option<verification::Flow>,
     tasks: Vec<JoinHandle<()>>,
     timeline_task: Option<JoinHandle<()>>,
+    thread_task: Option<JoinHandle<()>>,
     typing: UnboundedSender<(SdkRoom, bool)>,
+}
+
+impl Session {
+    /// Where messages are sent and acted on: the open thread, else the conversation.
+    fn active(&self) -> Option<Arc<Timeline>> {
+        self.thread.clone().or_else(|| self.timeline.clone())
+    }
+
+    fn close_thread(&mut self) {
+        if let Some(task) = self.thread_task.take() {
+            task.abort();
+        }
+        self.thread = None;
+    }
+
+    fn close_timeline(&mut self) {
+        self.close_thread();
+        if let Some(task) = self.timeline_task.take() {
+            task.abort();
+        }
+        self.timeline = None;
+    }
 }
 
 impl Drop for Session {
     fn drop(&mut self) {
-        for task in self.tasks.drain(..).chain(self.timeline_task.take()) {
+        let open = self
+            .timeline_task
+            .take()
+            .into_iter()
+            .chain(self.thread_task.take());
+        for task in self.tasks.drain(..).chain(open) {
             task.abort();
         }
     }
@@ -245,8 +280,22 @@ async fn run(
                     let _ = events.send(Event::Error(format!("{error:#}")));
                 }
             }
+            Command::OpenThread(id) => {
+                if let Some(session) = &mut session
+                    && let Err(error) = open_thread(session, id, receipt.clone(), &events).await
+                {
+                    let _ = events.send(Event::Error(format!(
+                        "Could not open the thread: {error:#}"
+                    )));
+                }
+            }
+            Command::CloseThread => {
+                if let Some(session) = &mut session {
+                    session.close_thread();
+                }
+            }
             Command::Send(body) => {
-                if let Some(timeline) = session.as_ref().and_then(|s| s.timeline.clone())
+                if let Some(timeline) = session.as_ref().and_then(Session::active)
                     && let Err(error) = timeline
                         .send(body.into_content().with_relation(None).into())
                         .await
@@ -255,7 +304,7 @@ async fn run(
                 }
             }
             Command::Reply { to, body } => {
-                if let Some(timeline) = session.as_ref().and_then(|s| s.timeline.clone()) {
+                if let Some(timeline) = session.as_ref().and_then(Session::active) {
                     let content = body.into_content();
                     let sent = match to {
                         MessageId::EventId(event_id) => {
@@ -272,7 +321,7 @@ async fn run(
                 }
             }
             Command::Edit { id, body } => {
-                if let Some(timeline) = session.as_ref().and_then(|s| s.timeline.clone()) {
+                if let Some(timeline) = session.as_ref().and_then(Session::active) {
                     let content = body.into_content();
                     if let Err(error) = timeline
                         .edit(&id, EditedContent::RoomMessage(content))
@@ -283,7 +332,7 @@ async fn run(
                 }
             }
             Command::ToggleReaction { id, key } => {
-                if let Some(timeline) = session.as_ref().and_then(|s| s.timeline.clone()) {
+                if let Some(timeline) = session.as_ref().and_then(Session::active) {
                     let events = events.clone();
                     tokio::spawn(async move {
                         if let Err(error) = timeline.toggle_reaction(&id, &key).await {
@@ -293,7 +342,7 @@ async fn run(
                 }
             }
             Command::Redact(id) => {
-                if let Some(timeline) = session.as_ref().and_then(|s| s.timeline.clone()) {
+                if let Some(timeline) = session.as_ref().and_then(Session::active) {
                     let events = events.clone();
                     tokio::spawn(async move {
                         if let Err(error) = timeline.redact(&id, None).await {
@@ -306,7 +355,7 @@ async fn run(
             }
             // Queued in line, so that the text typed with a file is sent after it.
             Command::Upload(upload) => {
-                if let Some(timeline) = session.as_ref().and_then(|s| s.timeline.clone())
+                if let Some(timeline) = session.as_ref().and_then(Session::active)
                     && let Err(error) = media::send(&timeline, upload).await
                 {
                     let _ = events.send(Event::Error(format!("Could not send the file: {error}")));
@@ -439,7 +488,7 @@ async fn run(
                 }
             }
             Command::LoadOlder => {
-                if let Some(timeline) = session.as_ref().and_then(|s| s.timeline.clone()) {
+                if let Some(timeline) = session.as_ref().and_then(Session::active) {
                     let events = events.clone();
                     tokio::spawn(async move {
                         if let Err(error) = timeline.paginate_backwards(OLDER_BATCH).await {
@@ -629,9 +678,11 @@ async fn try_start_session(
         client,
         sync_service,
         timeline: None,
+        thread: None,
         verification: None,
         tasks: vec![rooms, profile, session_changes, trust, typing_notices],
         timeline_task: None,
+        thread_task: None,
         typing,
     })
 }
@@ -642,10 +693,7 @@ async fn open_room(
     receipt: ReceiptType,
     events: &UnboundedSender<Event>,
 ) -> Result<()> {
-    if let Some(task) = session.timeline_task.take() {
-        task.abort();
-    }
-    session.timeline = None;
+    session.close_timeline();
 
     let room = known_room(&session.client, &room_id)?;
     session
@@ -654,16 +702,61 @@ async fn open_room(
         .set_room_subscriptions(&[room.room_id()])
         .await;
 
-    let timeline = Arc::new(room.timeline().await?);
+    let focus = TimelineFocus::Live {
+        hide_threaded_events: true,
+    };
+    let timeline = Arc::new(room.timeline_builder().with_focus(focus).build().await?);
     session.timeline = Some(timeline.clone());
     let unread = reading::Unread::capture(&timeline).await;
     let typing = reading::watch_typing(room, room_id.clone(), events.clone());
-    let rows = sync::watch_timeline(timeline.clone(), room_id, unread, events.clone());
+    let rows = sync::watch_timeline(timeline.clone(), unread, events.clone(), {
+        let room_id = room_id.clone();
+        move |rows| Event::Timeline {
+            room_id: room_id.clone(),
+            rows,
+        }
+    });
     session.timeline_task = Some(tokio::spawn(async move {
         tokio::join!(rows, typing);
     }));
 
     tokio::spawn(async move {
+        let _ = timeline.mark_as_read(receipt).await;
+    });
+    Ok(())
+}
+
+async fn open_thread(
+    session: &mut Session,
+    id: MessageId,
+    receipt: ReceiptType,
+    events: &UnboundedSender<Event>,
+) -> Result<()> {
+    session.close_thread();
+    let MessageId::EventId(thread_id) = id else {
+        anyhow::bail!("this message is not sent yet");
+    };
+    let room = session
+        .timeline
+        .as_ref()
+        .context("no conversation is open")?
+        .room()
+        .clone();
+    let root = SharedString::from(thread_id.to_string());
+    let focus = TimelineFocus::Thread { thread_id };
+    let timeline = Arc::new(room.timeline_builder().with_focus(focus).build().await?);
+    session.thread = Some(timeline.clone());
+    let unread = reading::Unread::capture(&timeline).await;
+    let rows = sync::watch_timeline(timeline.clone(), unread, events.clone(), move |rows| {
+        Event::Thread {
+            root: root.clone(),
+            rows,
+        }
+    });
+    session.thread_task = Some(tokio::spawn(rows));
+
+    tokio::spawn(async move {
+        let _ = timeline.paginate_backwards(OLDER_BATCH).await;
         let _ = timeline.mark_as_read(receipt).await;
     });
     Ok(())
@@ -683,10 +776,7 @@ async fn leave_room(session: &mut Session, room_id: &str) -> Result<()> {
         .as_ref()
         .map(|timeline| timeline.room().room_id());
     if open == Some(room.room_id()) {
-        if let Some(task) = session.timeline_task.take() {
-            task.abort();
-        }
-        session.timeline = None;
+        session.close_timeline();
     }
     Ok(())
 }

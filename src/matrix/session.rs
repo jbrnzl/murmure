@@ -6,7 +6,7 @@ use matrix_sdk::authentication::matrix::MatrixSession;
 use matrix_sdk::authentication::oauth::OAuthSession;
 use matrix_sdk::encryption::{BackupDownloadStrategy, EncryptionSettings};
 use matrix_sdk::reqwest::Url;
-use matrix_sdk::{AuthSession, Client};
+use matrix_sdk::{AuthSession, Client, ThreadingSupport};
 use serde::{Deserialize, Serialize};
 
 use crate::flavor;
@@ -93,6 +93,9 @@ async fn build_client(homeserver: &str) -> Result<Client> {
             ..Default::default()
         })
         .handle_refresh_tokens()
+        .with_threading_support(ThreadingSupport::Enabled {
+            with_subscriptions: false,
+        })
         .build()
         .await?;
     // The dev build is the one automation drives, so it must never hold a real account.
