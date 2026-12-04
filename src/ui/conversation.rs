@@ -84,8 +84,10 @@ impl AppShell {
         let timeline = if rows.is_empty() {
             let text = if self.thread.is_some() {
                 "Loading the thread…"
-            } else {
+            } else if self.timeline_loaded {
                 "No messages yet"
+            } else {
+                ""
             };
             placeholder(text, &palette).into_any_element()
         } else {

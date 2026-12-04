@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use futures_util::{StreamExt as _, pin_mut};
+use futures_util::{FutureExt as _, StreamExt as _, pin_mut};
 use gpui_kit::SharedString;
 use matrix_sdk::deserialized_responses::SyncOrStrippedState;
 use matrix_sdk::notification_settings::RoomNotificationMode;
@@ -27,7 +27,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use super::invites::{self, DirectInvites};
 use super::reading::{Readers, Unread};
-use super::{Event, MediaRequest, html};
+use super::{Event, MediaRequest, OLDER_BATCH, html};
 use crate::model::{
     Attachment, ImagePreview, Member, Message, Quote, Reaction, Room, Row, Space, Thread, excerpt,
     plain_text,
@@ -268,9 +268,12 @@ pub async fn watch_timeline(
     let mut readers = Readers::default();
     let (mut items, stream) = timeline.subscribe().await;
     pin_mut!(stream);
+    let mut stalled = false;
     loop {
         let rows = timeline_rows(&items, &own_user, &readers, &mut unread, threaded);
-        if events.send(event(rows)).is_err() {
+        // A window that holds only reactions has no row, so the search for one goes on unasked.
+        let seeking = !stalled && matches!(rows.as_slice(), [Row::LoadOlder]);
+        if !seeking && events.send(event(rows)).is_err() {
             break;
         }
         // Rows go out first with the names at hand, so a large room does not open late.
@@ -278,6 +281,24 @@ pub async fn watch_timeline(
             continue;
         }
         fetch_quotes(&timeline, &items, &mut quotes_requested);
+        if seeking {
+            match timeline.paginate_backwards(OLDER_BATCH).await {
+                Ok(false) => {
+                    // A page of hidden events changes no item, so no diff may ever come.
+                    while let Some(Some(diffs)) = stream.next().now_or_never() {
+                        for diff in diffs {
+                            diff.apply(&mut items);
+                        }
+                    }
+                    continue;
+                }
+                Ok(true) => {}
+                Err(_) => {
+                    stalled = true;
+                    continue;
+                }
+            }
+        }
         let Some(diffs) = stream.next().await else {
             break;
         };
@@ -423,7 +444,7 @@ fn timeline_rows(
     }
 
     let mut rows = group_pictures(rows);
-    if !reached_start && !threaded && !rows.is_empty() {
+    if !reached_start && !threaded {
         rows.insert(0, Row::LoadOlder);
     }
     rows
