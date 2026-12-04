@@ -1,15 +1,83 @@
-use gpui_kit::{Context, SharedString, SystemNotification, Window};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{Icon, h_flex};
+use gpui_kit::{Context, SharedString, SystemNotification, Window, div, prelude::*, px};
 
 use super::shell::AppShell;
+use super::widgets::{hint, icon_button};
 use crate::matrix::Command;
 use crate::model::Room;
 use crate::notify;
+use crate::theme::Palette;
 
 fn is_unread(room: &Room) -> bool {
     room.unread > 0 || room.highlight
 }
 
 impl AppShell {
+    pub(super) fn check_notifications(&mut self, cx: &mut Context<Self>) {
+        let Some(allowed) = notify::authorize() else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let Ok(allowed) = allowed.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.notifications_off = !allowed;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn render_notifications_hint(
+        &self,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        if !self.notifications_off || self.prefs.notifications_hint_hidden {
+            return None;
+        }
+        let selected = palette.selected;
+        Some(
+            h_flex()
+                .id("notifications-hint")
+                .flex_shrink_0()
+                .gap_2()
+                .h(px(36.))
+                .pl_2p5()
+                .pr_1p5()
+                .mb_1()
+                .rounded(px(12.))
+                .bg(palette.control)
+                .hover(move |style| style.bg(selected))
+                .on_click(|_, _, cx| cx.open_url(&notify::settings_url()))
+                .child(
+                    Icon::new(IconName::BellOff)
+                        .size_3p5()
+                        .text_color(palette.text_muted),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child("Turn on notifications"),
+                )
+                .child(
+                    icon_button("hide-notifications-hint", IconName::X, palette)
+                        .size(px(20.))
+                        .rounded_full()
+                        .tooltip(hint("Hide"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.prefs.notifications_hint_hidden = true;
+                            this.save_prefs(cx);
+                        })),
+                ),
+        )
+    }
+
     pub(super) fn open_from_notifications(window: &mut Window, cx: &mut Context<Self>) {
         let shell = cx.weak_entity();
         let handle = window.window_handle();

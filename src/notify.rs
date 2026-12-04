@@ -1,6 +1,6 @@
 #[cfg(target_os = "macos")]
 mod platform {
-    use std::sync::Once;
+    use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use block2::RcBlock;
@@ -10,6 +10,9 @@ mod platform {
     use objc2_app_kit::NSApplication;
     use objc2_foundation::{NSBundle, NSError, NSString};
     use objc2_user_notifications::{UNAuthorizationOptions, UNUserNotificationCenter};
+    use tokio::sync::oneshot;
+
+    use crate::flavor;
 
     pub fn set_badge(count: usize) {
         static SHOWN: AtomicUsize = AtomicUsize::new(0);
@@ -25,37 +28,56 @@ mod platform {
             .setBadgeLabel(label.as_deref());
     }
 
+    /// Answers whether notifications are allowed; macOS asks the user while that is undecided.
+    ///
     /// gpui asks for banners and sounds only, and macOS hides the Dock badge of an app
     /// that was not allowed badges.
-    pub fn request_permission() {
-        static ASKED: Once = Once::new();
-        ASKED.call_once(|| {
-            // UserNotifications aborts outside an app bundle.
-            if NSBundle::mainBundle().bundleIdentifier().is_none() {
-                return;
-            }
-            // The first call can wait for the notification service.
-            std::thread::spawn(|| {
-                autoreleasepool(|_| {
-                    let answered = RcBlock::new(|_: Bool, _: *mut NSError| {});
-                    UNUserNotificationCenter::currentNotificationCenter()
-                        .requestAuthorizationWithOptions_completionHandler(
-                            UNAuthorizationOptions::Alert
-                                | UNAuthorizationOptions::Sound
-                                | UNAuthorizationOptions::Badge,
-                            &answered,
-                        );
+    pub fn authorize() -> Option<oneshot::Receiver<bool>> {
+        // UserNotifications aborts outside an app bundle.
+        NSBundle::mainBundle().bundleIdentifier()?;
+        let (answer, allowed) = oneshot::channel();
+        let answer = Mutex::new(Some(answer));
+        // The first call can wait for the notification service.
+        std::thread::spawn(move || {
+            autoreleasepool(|_| {
+                let answered = RcBlock::new(move |granted: Bool, _: *mut NSError| {
+                    if let Some(answer) = answer.lock().unwrap().take() {
+                        let _ = answer.send(granted.as_bool());
+                    }
                 });
+                UNUserNotificationCenter::currentNotificationCenter()
+                    .requestAuthorizationWithOptions_completionHandler(
+                        UNAuthorizationOptions::Alert
+                            | UNAuthorizationOptions::Sound
+                            | UNAuthorizationOptions::Badge,
+                        &answered,
+                    );
             });
         });
+        Some(allowed)
+    }
+
+    pub fn settings_url() -> String {
+        format!(
+            "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id={}",
+            flavor::APP_ID
+        )
     }
 }
 
 #[cfg(not(target_os = "macos"))]
 mod platform {
+    use tokio::sync::oneshot;
+
     pub fn set_badge(_count: usize) {}
 
-    pub fn request_permission() {}
+    pub fn authorize() -> Option<oneshot::Receiver<bool>> {
+        None
+    }
+
+    pub fn settings_url() -> String {
+        String::new()
+    }
 }
 
-pub use platform::{request_permission, set_badge};
+pub use platform::{authorize, set_badge, settings_url};

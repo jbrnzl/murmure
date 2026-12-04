@@ -10,6 +10,7 @@ use crate::theme::{SIDEBAR_DEFAULT_WIDTH, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH};
 pub struct Prefs {
     pub sidebar_width: f32,
     pub sidebar_hidden: bool,
+    pub notifications_hint_hidden: bool,
 }
 
 impl Default for Prefs {
@@ -17,6 +18,7 @@ impl Default for Prefs {
         Self {
             sidebar_width: SIDEBAR_DEFAULT_WIDTH,
             sidebar_hidden: false,
+            notifications_hint_hidden: false,
         }
     }
 }

@@ -127,6 +127,7 @@ impl AppShell {
                                 .child("Verify this session"),
                         )
                     })
+                    .children(self.render_notifications_hint(&palette, cx))
                     .children(invitations)
                     .children(rooms)
                     .when_some(empty, |this, empty| {

@@ -30,7 +30,6 @@ use super::widgets::tint;
 use crate::flavor;
 use crate::matrix::{Command, Event, Matrix};
 use crate::model::{Account, Member, Room, Row, Space, Trust};
-use crate::notify;
 use crate::prefs::Prefs;
 use crate::theme::{self, HEADER_HEIGHT, Palette, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH};
 
@@ -94,6 +93,7 @@ pub struct AppShell {
     pub(super) suggest_dismissed: Option<usize>,
     pub(super) drafts: HashMap<SharedString, Draft>,
     pub(super) arrived: Option<SharedString>,
+    pub(super) notifications_off: bool,
     pub(super) emoji: Entity<EmojiPicker>,
     pub(super) emoji_target: Option<EmojiTarget>,
     pub(super) window: AnyWindowHandle,
@@ -179,9 +179,13 @@ impl AppShell {
             cx.subscribe(&composer, |this, _, event, cx| {
                 this.composer_typed(event, cx)
             }),
-            cx.observe_window_activation(window, |this, window, _| {
+            cx.observe_window_activation(window, |this, window, cx| {
                 this.read_selected(window);
                 this.window_left(window);
+                // The answer can change in System Settings while the window is away.
+                if this.notifications_off && window.is_window_active() {
+                    this.check_notifications(cx);
+                }
             }),
         ];
         Self::open_from_notifications(window, cx);
@@ -235,6 +239,7 @@ impl AppShell {
             suggest_dismissed: None,
             drafts: HashMap::new(),
             arrived: None,
+            notifications_off: false,
             emoji,
             emoji_target: None,
             window: window.window_handle(),
@@ -277,7 +282,7 @@ impl AppShell {
             Event::SignedIn(account) => {
                 self.phase = Phase::Ready;
                 self.account = Some(account);
-                notify::request_permission();
+                self.check_notifications(cx);
                 self.focus_handle.focus(window, cx);
                 self.password
                     .update(cx, |state, cx| state.set_value("", window, cx));
@@ -431,7 +436,7 @@ impl AppShell {
         self.save_prefs(cx);
     }
 
-    fn save_prefs(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn save_prefs(&mut self, cx: &mut Context<Self>) {
         let prefs = self.prefs;
         self.prefs_save = Some(cx.spawn(async move |_, cx| {
             cx.background_executor().timer(PREFS_SAVE_DELAY).await;
