@@ -6,16 +6,16 @@ use gpui_kit::component::menu::{ContextMenu, ContextMenuExt, DropdownMenu as _, 
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, InteractiveElementExt as _, h_flex, v_flex};
 use gpui_kit::{
-    Anchor, Animation, AnimationExt as _, AnyElement, Context, Div, ElementId, Empty, FontWeight,
-    Pixels, SharedString, SpringAnimation, Stateful, Window, div, ease_out_quint, prelude::*, px,
-    sampled_easing,
+    Anchor, Animation, AnimationExt as _, AnyElement, BoxShadow, Context, Div, ElementId, Empty,
+    FontWeight, Hsla, Pixels, SharedString, SpringAnimation, Stateful, Window, div, ease_out_quint,
+    point, prelude::*, px, sampled_easing,
 };
 
 use super::motion::{BOUNCE, DRIFT, SNAP, rise, roll};
 use super::shell::{AppShell, NewConversation, OpenSettings, RoomAction, ToggleSidebar};
 use super::widgets::{
-    ROW_HEIGHT, ROW_RADIUS, avatar_radius, hint_for, icon_button, list_row, list_row_text,
-    shortcut, soft_shadow,
+    ROW_HEIGHT, ROW_RADIUS, hint_for, icon_button, list_row, list_row_text, shade, shortcut,
+    soft_shadow,
 };
 use crate::model::{Room, Space, Trust};
 use crate::theme::{HEADER_HEIGHT, Palette, SIDEBAR_DEFAULT_WIDTH};
@@ -30,15 +30,33 @@ const DOCK_BUTTON: Pixels = px(44.);
 const DOCK_GAP: Pixels = px(2.);
 const DOCK_BOTTOM: Pixels = px(16.);
 const FACE: Pixels = px(42.);
-const PILE: usize = 3;
-const PILE_FACE: Pixels = px(22.);
+const PILE: usize = 5;
+const DISC: Pixels = px(14.);
 const PILE_RING: Pixels = px(1.5);
-const PILE_LAP: Pixels = px(-8.);
-const PILE_STEP: Pixels = px(17.);
+const PILE_STEP: Pixels = px(9.);
+const CHIP_HEIGHT: Pixels = px(24.);
+const CHIP_PAD: Pixels = px(5.);
+const GLOW: Duration = Duration::from_millis(520);
 const STACK_HEIGHT: Pixels = px(46.);
 const STACK_GAP: Pixels = px(6.);
 const STACK_INSET: Pixels = px(9.);
-const STAGGER: Duration = Duration::from_millis(90);
+const STAGGER: Duration = Duration::from_millis(80);
+
+struct Pile {
+    landed: f32,
+    count: usize,
+    glows: Vec<(Hsla, f32)>,
+    turning: bool,
+    span: Duration,
+}
+
+fn glow(since_landing: f32) -> f32 {
+    let time = since_landing / GLOW.as_secs_f32();
+    if time <= 0. || time >= 1. {
+        return 0.;
+    }
+    (time / 0.15).min(1.) * (1. - time).powi(2)
+}
 
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(super) enum Filter {
@@ -95,18 +113,16 @@ impl AppShell {
                 self.in_space(room) && filter.shows(room.direct, is_unread(room) || selected)
             })
             .collect();
-        let last = listed
-            .iter()
-            .filter(|room| room.muted)
-            .count()
-            .saturating_sub(1)
-            .min(PILE);
+        let count = listed.iter().filter(|room| room.muted).count();
+        let faces = count.min(PILE);
+        let last = count.saturating_sub(1).min(PILE);
         let (flight, spring) = sampled_easing(DRIFT, 0.002);
         let span = flight + STAGGER * last as u32;
+        let tail = if stacked { GLOW } else { Duration::ZERO };
         let turn = self
             .stack_turned
             .map(|at| at.elapsed())
-            .filter(|elapsed| *elapsed < span);
+            .filter(|elapsed| *elapsed < span + tail);
         if turn.is_some() {
             window.request_animation_frame();
         }
@@ -121,7 +137,14 @@ impl AppShell {
                 .clamp(0., 1.);
             if stacked { 1. - moved } else { moved }
         };
-        let pile_left = self.pile_left.get();
+        let pile_left = self.pile_left.get() + CHIP_PAD;
+        let mut pile = Pile {
+            landed: 0.,
+            count: 0,
+            glows: Vec::new(),
+            turning: turn.is_some(),
+            span,
+        };
         let mut rows: Vec<AnyElement> = Vec::new();
         let mut muted: Vec<&Room> = Vec::new();
         let mut shown = 0;
@@ -155,33 +178,64 @@ impl AppShell {
             }
             let order = muted.len();
             let open = level(order);
+            let away = 1. - open;
             let flying = turn.is_some() && order < PILE;
             if selected && open > 0. {
                 chosen = Some((above, open));
             }
-            let flyer = flying.then(|| {
-                let away = 1. - open;
-                let size = PILE_FACE + (FACE - PILE_FACE) * open;
-                let home = (ROW_HEIGHT - FACE) / 2. - PILE_RING;
-                let pile_x = pile_left + PILE_STEP * order as f32;
-                let pile_y = (STACK_HEIGHT - PILE_FACE) / 2.
-                    - PILE_RING
-                    - STACK_HEIGHT
-                    - STACK_GAP
-                    - ROW_HEIGHT * above;
-                // Sideways first, then up: the face leaves its row on a curve.
-                div()
-                    .absolute()
-                    .left(home + (pile_x - home) * away.powf(0.75))
-                    .top(home + (pile_y - home) * away.powf(1.5))
-                    .p(PILE_RING)
-                    .rounded(avatar_radius(size + PILE_RING * 2., room.direct))
-                    .bg(palette.raised.opacity(away))
-                    .child(
-                        self.media
-                            .avatar(room.avatar.as_ref(), &room.name, size, room.direct),
-                    )
-            });
+            if open < 0.5 {
+                pile.count += 1;
+            }
+            let mut flyer = None;
+            if order < PILE {
+                pile.landed += away;
+                let tone = self.media.tone(room.avatar.as_ref());
+                let colour = tone.unwrap_or_else(|| shade(&room.id));
+                if let Some(elapsed) = turn.filter(|_| stacked) {
+                    let landing = STAGGER * (last - order.min(last)) as u32 + flight.mul_f32(0.4);
+                    let lit = glow(elapsed.as_secs_f32() - landing.as_secs_f32());
+                    if lit > 0. {
+                        pile.glows.push((colour, lit));
+                    }
+                }
+                if flying {
+                    let size = DISC + (FACE - DISC) * open;
+                    let radius = if room.direct {
+                        size
+                    } else {
+                        size * (0.5 - 0.2 * open)
+                    };
+                    let home = (ROW_HEIGHT - FACE) / 2. - PILE_RING;
+                    let pile_x = pile_left + PILE_STEP * (faces - 1 - order) as f32;
+                    let pile_y = (STACK_HEIGHT - DISC) / 2.
+                        - PILE_RING
+                        - STACK_HEIGHT
+                        - STACK_GAP
+                        - ROW_HEIGHT * above;
+                    let face = self
+                        .media
+                        .portrait(room.avatar.as_ref(), &room.name, size, radius);
+                    let face = if tone.is_some() {
+                        face
+                    } else {
+                        div()
+                            .rounded(radius)
+                            .bg(colour.opacity(away))
+                            .child(face.opacity(open))
+                    };
+                    // Sideways first, then up: the face leaves its row on a curve.
+                    flyer = Some(
+                        div()
+                            .absolute()
+                            .left(home + (pile_x - home) * away.powf(0.75))
+                            .top(home + (pile_y - home) * away.powf(1.5))
+                            .p(PILE_RING)
+                            .rounded(radius + PILE_RING)
+                            .bg(palette.raised.opacity(away))
+                            .child(face),
+                    );
+                }
+            }
             let row = rise(id, shown, self.render_room(room, flying, &palette, cx));
             rows.push(
                 div()
@@ -207,10 +261,8 @@ impl AppShell {
             _ if self.space().is_some() => "No conversation in this space.",
             _ => "No conversation yet.",
         });
-        let stack = (!muted.is_empty()).then(|| {
-            let piled = 1. - level(PILE);
-            self.render_muted_stack(&muted, piled, turn.is_some(), span, &palette, window, cx)
-        });
+        let stack = (!muted.is_empty())
+            .then(|| self.render_muted_stack(&muted, pile, &palette, window, cx));
         let highlight = chosen.map(|(above, open)| {
             let bar = div()
                 .absolute()
@@ -614,13 +666,10 @@ impl AppShell {
         self.save_prefs(cx);
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn render_muted_stack(
         &self,
         muted: &[&Room],
-        piled: f32,
-        turning: bool,
-        span: Duration,
+        pile: Pile,
         palette: &Palette,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -629,75 +678,76 @@ impl AppShell {
             raised,
             raised_border,
             control,
-            selected,
             text_muted,
-            text_faint,
             ..
         } = *palette;
         let on = self.prefs.stack_muted;
-        let unread: u64 = muted
-            .iter()
-            .filter(|room| is_unread(room))
-            .map(|room| room.unread.max(1))
-            .sum();
+        let unread = muted.iter().any(|room| is_unread(room));
         let mention = muted.iter().any(|room| room.highlight);
-        let more = muted.len().saturating_sub(PILE);
-        let faces = muted.len().min(PILE);
-        let pile_width = PILE_FACE + PILE_RING * 2. + PILE_STEP * (faces - 1) as f32;
-        let badge = (unread > 0).then(|| {
-            let (fill, ink) = if mention {
-                (palette.accent, palette.on_accent)
-            } else {
-                (selected, text_muted)
-            };
-            roll("muted-unread", unread.to_string(), px(18.), window, cx)
+        let disc = DISC + PILE_RING * 2.;
+        let discs = if pile.turning {
+            let width = disc * pile.landed.min(1.) + PILE_STEP * (pile.landed - 1.).max(0.);
+            div().flex_shrink_0().w(width).h(disc)
+        } else {
+            // Reversed, so the face of the first row sits last and under the others.
+            h_flex()
+                .flex_row_reverse()
+                .children(muted.iter().take(PILE).enumerate().map(|(index, room)| {
+                    let picture = room.avatar.as_ref();
+                    div()
+                        .flex_shrink_0()
+                        .p(PILE_RING)
+                        .rounded_full()
+                        .bg(raised)
+                        .when(index > 0, |this| this.mr(PILE_STEP - disc))
+                        .child(match self.media.tone(picture) {
+                            Some(_) => self.media.portrait(picture, &room.name, DISC, DISC),
+                            None => div().size(DISC).rounded_full().bg(shade(&room.id)),
+                        })
+                }))
+        };
+        let chip = (on || pile.turning).then(|| {
+            h_flex()
                 .flex_shrink_0()
-                .px(px(6.))
+                .gap(px(5.))
+                .h(CHIP_HEIGHT)
+                .pl(CHIP_PAD)
+                .pr(px(8.))
                 .rounded_full()
-                .bg(fill)
-                .text_size(px(11.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(ink)
-        });
-        let pile = h_flex()
-            .min_w_0()
-            .gap_1p5()
-            .when(piled > 0. || turning, |this| {
-                this.child(if turning {
-                    div().flex_shrink_0().w(pile_width)
-                } else {
-                    h_flex().children(muted.iter().take(PILE).enumerate().map(|(index, room)| {
+                .bg(control)
+                .opacity(pile.landed.min(1.))
+                .shadow(
+                    pile.glows
+                        .iter()
+                        .map(|(colour, lit)| BoxShadow {
+                            color: colour.opacity(0.7 * lit),
+                            offset: point(px(0.), px(0.)),
+                            blur_radius: px(26.),
+                            spread_radius: px(5.),
+                            inset: false,
+                        })
+                        .collect(),
+                )
+                .child(discs)
+                .child(
+                    roll("muted-count", pile.count.to_string(), px(16.), window, cx)
+                        .flex_shrink_0()
+                        .text_size(px(11.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(text_muted),
+                )
+                .when(unread, |this| {
+                    this.child(
                         div()
                             .flex_shrink_0()
-                            .p(PILE_RING)
-                            .rounded(avatar_radius(PILE_FACE + PILE_RING * 2., room.direct))
-                            .bg(raised)
-                            .when(index > 0, |this| this.ml(PILE_LAP))
-                            .child(self.media.avatar(
-                                room.avatar.as_ref(),
-                                &room.name,
-                                PILE_FACE,
-                                room.direct,
-                            ))
-                    }))
+                            .size(px(6.))
+                            .rounded_full()
+                            .bg(if mention { palette.accent } else { text_muted }),
+                    )
                 })
-                .child(
-                    h_flex()
-                        .gap_1p5()
-                        .opacity(piled)
-                        .when(more > 0, |this| {
-                            this.child(
-                                div()
-                                    .flex_shrink_0()
-                                    .text_size(px(11.5))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(text_faint)
-                                    .child(format!("+{more}")),
-                            )
-                        })
-                        .children(badge),
-                )
-            });
+        });
+        let span = pile.span;
+        let stack = h_flex().min_w_0().children(chip);
         let pile_left = self.pile_left.clone();
         let knob = div()
             .absolute()
@@ -749,11 +799,11 @@ impl AppShell {
             .child(
                 div()
                     .flex_shrink_0()
-                    .text_size(px(13.5))
-                    .font_weight(FontWeight::MEDIUM)
-                    .child("Stack muted"),
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Muted"),
             )
-            .child(pile)
+            .child(stack)
             .child(div().flex_1())
             .child(
                 div()

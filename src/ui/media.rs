@@ -5,13 +5,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::{
-    App, Context, Div, ObjectFit, Pixels, RenderImage, SharedString, StyledImage as _, Window, div,
-    img, prelude::*, px,
+    App, Context, Div, Hsla, ObjectFit, Pixels, RenderImage, Rgba, SharedString, StyledImage as _,
+    Window, div, img, prelude::*, px,
 };
 
 use super::decode::{self, Fit, weight};
 use super::shell::AppShell;
-use super::widgets::{avatar, avatar_radius};
+use super::widgets::{avatar_radius, monogram};
 use crate::matrix::{Command, Matrix, MediaKind, MediaRequest};
 use crate::model::ImagePreview;
 use crate::theme::Palette;
@@ -29,6 +29,7 @@ const PREVIEW_FIT: Fit = Fit {
     bytes: MAX_IMAGE_BYTES,
 };
 const RETRY_AFTER: Duration = Duration::from_secs(60);
+const TONE_SAMPLES: usize = 256;
 
 const PREVIEW_MAX_WIDTH: f32 = 360.;
 const PREVIEW_MAX_HEIGHT: f32 = 320.;
@@ -160,23 +161,62 @@ impl Media {
         size: Pixels,
         round: bool,
     ) -> Div {
-        let image = uri.and_then(|uri| {
-            match self.lookup((uri.clone(), MediaKind::Avatar), || {
-                MediaRequest::avatar(uri)
-            }) {
-                Lookup::Ready(image) => Some(image),
-                Lookup::Loading | Lookup::Failed => None,
-            }
-        });
-        let Some(image) = image else {
-            return avatar(name, size, round);
+        self.portrait(uri, name, size, avatar_radius(size, round))
+    }
+
+    pub(super) fn portrait(
+        &self,
+        uri: Option<&SharedString>,
+        name: &str,
+        size: Pixels,
+        radius: Pixels,
+    ) -> Div {
+        let Some(image) = self.picture(uri) else {
+            return monogram(name, size, radius);
         };
         div().flex_shrink_0().size(size).child(
             img(image)
                 .size(size)
-                .rounded(avatar_radius(size, round))
+                .rounded(radius)
                 .object_fit(ObjectFit::Cover),
         )
+    }
+
+    fn picture(&self, uri: Option<&SharedString>) -> Option<Arc<RenderImage>> {
+        let uri = uri?;
+        match self.lookup((uri.clone(), MediaKind::Avatar), || {
+            MediaRequest::avatar(uri)
+        }) {
+            Lookup::Ready(image) => Some(image),
+            Lookup::Loading | Lookup::Failed => None,
+        }
+    }
+
+    /// The picture's average colour, `None` while there is no picture to show.
+    pub(super) fn tone(&self, uri: Option<&SharedString>) -> Option<Hsla> {
+        let image = self.picture(uri)?;
+        let (pixels, _) = image.as_bytes(0)?.as_chunks::<4>();
+        let stride = (pixels.len() / TONE_SAMPLES).max(1);
+        let (mut sum, mut count) = ([0f32; 3], 0f32);
+        for pixel in pixels.iter().step_by(stride).filter(|pixel| pixel[3] > 127) {
+            for (total, value) in sum.iter_mut().zip(pixel) {
+                *total += f32::from(*value);
+            }
+            count += 1.;
+        }
+        if count == 0. {
+            return None;
+        }
+        let [blue, green, red] = sum.map(|total| total / count / 255.);
+        let mut tone = Hsla::from(Rgba {
+            r: red,
+            g: green,
+            b: blue,
+            a: 1.,
+        });
+        tone.s = tone.s.max(0.45);
+        tone.l = tone.l.clamp(0.5, 0.68);
+        Some(tone)
     }
 
     fn lookup_preview(&self, preview: &ImagePreview) -> Lookup {

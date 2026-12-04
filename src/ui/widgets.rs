@@ -2,8 +2,8 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
-    Action, AnyView, App, BoxShadow, Div, ElementId, FontWeight, MouseButton, Pixels, SharedString,
-    Stateful, Window, black, div, hsla, prelude::*, px, transparent_black,
+    Action, AnyView, App, BoxShadow, Div, ElementId, FontWeight, Hsla, MouseButton, Pixels,
+    SharedString, Stateful, Window, black, div, hsla, prelude::*, px, transparent_black,
 };
 
 use crate::theme::Palette;
@@ -168,7 +168,20 @@ pub fn avatar_radius(size: Pixels, round: bool) -> Pixels {
     if round { size } else { size * 0.3 }
 }
 
+const SHADES: [f32; 6] = [135., 25., 320., 265., 215., 45.];
+
+pub fn shade(seed: &str) -> Hsla {
+    let pick = seed.bytes().fold(0usize, |sum, byte| {
+        sum.wrapping_mul(31).wrapping_add(byte as usize)
+    });
+    hsla(SHADES[pick % SHADES.len()] / 360., 0.72, 0.64, 1.)
+}
+
 pub fn avatar(name: &str, size: Pixels, round: bool) -> Div {
+    monogram(name, size, avatar_radius(size, round))
+}
+
+pub fn monogram(name: &str, size: Pixels, radius: Pixels) -> Div {
     let initial = name
         .chars()
         .find(|c| c.is_alphanumeric())
@@ -182,7 +195,7 @@ pub fn avatar(name: &str, size: Pixels, round: bool) -> Div {
         .items_center()
         .justify_center()
         .size(size)
-        .rounded(avatar_radius(size, round))
+        .rounded(radius)
         .bg(hsla(0., 0., 0.5, 0.16))
         .text_color(hsla(0., 0., 0.5, 1.))
         .text_size(size * 0.42)
