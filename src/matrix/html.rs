@@ -1,6 +1,7 @@
 use std::fmt::Write as _;
 
 const SCHEMES: [&str; 2] = ["https://", "http://"];
+const USER_LINKS: [&str; 2] = ["matrix.to/#/@", "matrix.to/#/%40"];
 
 pub fn has_url(text: &str) -> bool {
     SCHEMES.iter().any(|scheme| text.contains(scheme))
@@ -47,6 +48,35 @@ pub fn link_urls(html: &str) -> String {
     }
     push_text(rest, shielded, &mut linked);
     linked
+}
+
+pub fn is_user_link(url: &str) -> bool {
+    USER_LINKS.iter().any(|link| url.contains(link))
+}
+
+pub fn mark_mentions(html: &str) -> String {
+    let mut marked = String::with_capacity(html.len() + 64);
+    let mut rest = html;
+    while let Some(start) = rest.find("<a ") {
+        let (before, anchor) = rest.split_at(start);
+        marked.push_str(before);
+        rest = anchor;
+        let Some((tag, tail)) = anchor.split_once('>') else {
+            break;
+        };
+        let Some((name, after)) = tail.split_once("</a>") else {
+            break;
+        };
+        if is_user_link(tag) && !name.is_empty() && !name.contains('<') {
+            let at = if name.starts_with('@') { "" } else { "@" };
+            let _ = write!(marked, "{tag}><b>{at}{name}</b></a>");
+        } else {
+            let _ = write!(marked, "{tag}>{name}</a>");
+        }
+        rest = after;
+    }
+    marked.push_str(rest);
+    marked
 }
 
 fn push_text(text: &str, shielded: usize, html: &mut String) {
@@ -138,6 +168,19 @@ mod tests {
         );
         assert_eq!(from_plain("xhttps://example.org"), "xhttps://example.org");
         assert_eq!(from_plain("https://"), "https://");
+    }
+
+    #[test]
+    fn user_links_become_mentions() {
+        let html = "hi <a href=\"https://matrix.to/#/@bob:example.org\">Bob</a>, see \
+                    <a href=\"https://matrix.to/#/%40eve%3Aexample.org\">@eve</a> and \
+                    <a href=\"https://matrix.to/#/#room:example.org\">the room</a> <a href";
+        assert_eq!(
+            mark_mentions(html),
+            "hi <a href=\"https://matrix.to/#/@bob:example.org\"><b>@Bob</b></a>, see \
+             <a href=\"https://matrix.to/#/%40eve%3Aexample.org\"><b>@eve</b></a> and \
+             <a href=\"https://matrix.to/#/#room:example.org\">the room</a> <a href"
+        );
     }
 
     #[test]

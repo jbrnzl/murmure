@@ -402,10 +402,72 @@ fn timeline_rows(
         };
     }
 
+    let mut rows = group_pictures(rows);
     if !reached_start && !rows.is_empty() {
         rows.insert(0, Row::LoadOlder);
     }
     rows
+}
+
+fn joins_album(message: &Message) -> bool {
+    let bare = |preview: &ImagePreview| !preview.captioned;
+    message.preview.as_ref().is_some_and(bare)
+        && !message.redacted
+        && message.reply.is_none()
+        && message.reactions.is_empty()
+}
+
+/// Pictures that follow each other in one group share a row.
+fn group_pictures(rows: Vec<Row>) -> Vec<Row> {
+    let mut grouped: Vec<Row> = Vec::with_capacity(rows.len());
+    for row in rows {
+        let (key, mut message, ends) = match row {
+            Row::Message {
+                key,
+                message,
+                leads_group: false,
+                ends_group,
+            } if joins_album(&message) => (key, message, ends_group),
+            row => {
+                grouped.push(row);
+                continue;
+            }
+        };
+        let (mut items, leads_group) = match grouped.pop() {
+            Some(Row::Album {
+                items, leads_group, ..
+            }) => (items, leads_group),
+            Some(Row::Message {
+                key: first,
+                message: before,
+                leads_group,
+                ..
+            }) if joins_album(&before) => (vec![(first, *before)], leads_group),
+            other => {
+                grouped.extend(other);
+                grouped.push(Row::Message {
+                    key,
+                    message,
+                    leads_group: false,
+                    ends_group: ends,
+                });
+                continue;
+            }
+        };
+        // Receipts go under the album, with its last picture.
+        if let Some((_, last)) = items.last_mut() {
+            message.readers.splice(0..0, last.readers.drain(..));
+        }
+        items.push((key, *message));
+        grouped.push(Row::Album {
+            // A longer album is another row to the list, which measures it again.
+            key: format!("{}+{}", items[0].0, items.len()).into(),
+            items,
+            leads_group,
+            ends_group: ends,
+        });
+    }
+    grouped
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -445,7 +507,7 @@ fn message_html(message: &TimelineMessage) -> Option<String> {
     };
     match formatted {
         Some(formatted) if formatted.format == MessageFormat::Html => {
-            Some(html::link_urls(&formatted.body))
+            Some(html::mark_mentions(&html::link_urls(&formatted.body)))
         }
         _ => html::has_url(message.body()).then(|| html::from_plain(message.body())),
     }

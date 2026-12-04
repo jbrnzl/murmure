@@ -311,6 +311,9 @@ impl AppShell {
 const LANE: Pixels = px(724.);
 const BUBBLE_MAX: Pixels = px(480.);
 const AVATAR_SLOT: Pixels = px(36.);
+const ALBUM_PAIR: Pixels = px(200.);
+const ALBUM_TILE: Pixels = px(156.);
+const ALBUM_GAP: Pixels = px(4.);
 const SHOWN_MEMBERS: usize = 200;
 const INFO_WIDTH: Pixels = px(264.);
 
@@ -560,6 +563,20 @@ fn render_row(
                 row.into_any_element()
             }
         }
+        Row::Album {
+            key,
+            items,
+            leads_group,
+            ends_group,
+        } => {
+            let shape = Shape {
+                leads_group: *leads_group,
+                ends_group: *ends_group,
+                direct,
+                reacting: false,
+            };
+            render_album(key, items, shape, palette, media, shell).into_any_element()
+        }
     }
 }
 
@@ -673,27 +690,101 @@ fn render_message(
     media: &Media,
     shell: &WeakEntity<AppShell>,
 ) -> Stateful<Div> {
+    let content = message_content(key, message, palette, media, shell)
+        .when(message.pending, |this| this.opacity(0.55));
+    let bar =
+        is_actionable(message).then(|| action_bar(key, message, shape.reacting, palette, shell));
+    let reactions =
+        (!message.reactions.is_empty()).then(|| reactions(key, message, palette, shell));
+    let parts = Parts {
+        content,
+        bar,
+        reactions,
+    };
+    frame(key, message, parts, shape, palette, media)
+}
+
+// The last picture stands for the album: its sender, its time, the receipts under it.
+fn render_album(
+    key: &SharedString,
+    items: &[(SharedString, Message)],
+    shape: Shape,
+    palette: &Palette,
+    media: &Media,
+    shell: &WeakEntity<AppShell>,
+) -> Stateful<Div> {
+    let Some((_, last)) = items.last() else {
+        return message_row(key);
+    };
+    let columns = if matches!(items.len(), 2 | 4) { 2 } else { 3 };
+    let side = if columns == 2 { ALBUM_PAIR } else { ALBUM_TILE };
+    let mut tiles: Vec<_> = items
+        .iter()
+        .enumerate()
+        .map(|(index, (key, message))| {
+            let tile = div()
+                .id(("tile", index))
+                .cursor_pointer()
+                .when(message.pending, |this| this.opacity(0.55))
+                .on_click(act(shell, key, MessageAction::View))
+                .children(
+                    message
+                        .preview
+                        .as_ref()
+                        .map(|preview| media.tile(preview, side, palette)),
+                );
+            message_menu(tile, key, message, shell)
+        })
+        .collect();
+    // Explicit lines: a wrapping line is measured as one line by the list.
+    let mut content = v_flex()
+        .gap(ALBUM_GAP)
+        .py_1()
+        .when(last.own, |this| this.items_end());
+    while !tiles.is_empty() {
+        let rest = tiles.split_off(columns.min(tiles.len()));
+        content = content.child(h_flex().gap(ALBUM_GAP).children(tiles));
+        tiles = rest;
+    }
+    let parts = Parts {
+        content,
+        bar: None,
+        reactions: None,
+    };
+    frame(key, last, parts, shape, palette, media)
+}
+
+struct Parts {
+    content: Div,
+    bar: Option<AnyElement>,
+    reactions: Option<Div>,
+}
+
+fn frame(
+    key: &SharedString,
+    message: &Message,
+    parts: Parts,
+    shape: Shape,
+    palette: &Palette,
+    media: &Media,
+) -> Stateful<Div> {
     let Shape {
         leads_group,
         ends_group,
         direct,
-        reacting,
+        ..
     } = shape;
     let own = message.own;
     let named = leads_group && !own && !direct;
     let stamped = ends_group && (own || direct);
     let inset = if own || direct { px(0.) } else { AVATAR_SLOT };
 
-    let content = message_content(key, message, palette, media, shell)
-        .when(message.pending, |this| this.opacity(0.55));
     let line = h_flex()
         .min_w_0()
         .gap_1p5()
         .when(own, |this| this.flex_row_reverse())
-        .child(content)
-        .when(is_actionable(message), |this| {
-            this.child(action_bar(key, message, reacting, palette, shell))
-        })
+        .child(parts.content)
+        .children(parts.bar)
         .when(!named && !stamped, |this| {
             this.child(
                 div()
@@ -782,9 +873,7 @@ fn render_message(
             )
         })
         .child(line)
-        .when(!message.reactions.is_empty(), |this| {
-            this.child(reactions(key, message, palette, shell).pl(inset))
-        })
+        .children(parts.reactions.map(|reactions| reactions.pl(inset)))
         .children(footer);
 
     message_row(key)

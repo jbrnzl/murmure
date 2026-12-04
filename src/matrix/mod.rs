@@ -9,6 +9,7 @@ mod session;
 mod sync;
 mod verification;
 
+pub use html::is_user_link;
 pub use matrix_sdk_ui::timeline::TimelineEventItemId as MessageId;
 pub use media::{MediaKind, MediaRequest, Upload};
 pub use outgoing::{Mention, Outgoing};

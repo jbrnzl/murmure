@@ -4,7 +4,7 @@ use gpui_kit::component::h_flex;
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
-    Animation, AnimationExt as _, Context, Div, FontWeight, Pixels, SharedString, div,
+    Animation, AnimationExt as _, Context, Div, FontWeight, Pixels, SharedString, Window, div,
     ease_out_quint, prelude::*, px,
 };
 
@@ -49,6 +49,36 @@ impl AppShell {
     pub(super) fn close_typing(&mut self) {
         self.matrix.send(Command::Typing(false));
         self.typing = Typing::default();
+    }
+
+    /// Puts the divider above the first message that came while the window was inactive.
+    pub(super) fn mark_arrivals(&mut self, mut rows: Vec<Row>, window: &Window) -> Vec<Row> {
+        if self.arrived.is_none() && self.timeline_loaded && !window.is_window_active() {
+            self.arrived = first_arrival(&self.rows, &rows);
+        }
+        let Some(arrived) = &self.arrived else {
+            return rows;
+        };
+        rows.retain(|row| !matches!(row, Row::Unread));
+        let holds = |row: &Row| row.messages().any(|(key, _)| key == arrived);
+        let Some(index) = rows.iter().position(holds) else {
+            return rows;
+        };
+        if let Some((leads_group, _)) = rows[index].group_mut() {
+            *leads_group = true;
+        }
+        if let Some((_, ends_group)) = rows[..index].last_mut().and_then(Row::group_mut) {
+            *ends_group = true;
+        }
+        rows.insert(index, Row::Unread);
+        rows
+    }
+
+    // The divider was seen: the next message that comes while away gets it.
+    pub(super) fn window_left(&mut self, window: &Window) {
+        if !window.is_window_active() {
+            self.arrived = None;
+        }
     }
 
     pub(super) fn render_typing(&self, palette: &Palette) -> Option<impl IntoElement + use<>> {
@@ -106,6 +136,16 @@ impl AppShell {
                 ),
         )
     }
+}
+
+fn first_arrival(old: &[Row], new: &[Row]) -> Option<SharedString> {
+    let (last, _) = old.iter().rev().find_map(|row| row.messages().last())?;
+    new.iter()
+        .flat_map(Row::messages)
+        .skip_while(|(key, _)| *key != last)
+        .skip(1)
+        .find(|(_, message)| !message.own)
+        .map(|(key, _)| key.clone())
 }
 
 /// The divider's row when it is new or sits above another message than before.

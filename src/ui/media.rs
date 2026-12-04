@@ -13,7 +13,7 @@ use super::decode::{self, Fit, weight};
 use super::shell::AppShell;
 use super::widgets::{avatar, avatar_radius};
 use crate::matrix::{Command, Matrix, MediaKind, MediaRequest};
-use crate::model::{ImagePreview, Row};
+use crate::model::ImagePreview;
 use crate::theme::Palette;
 
 const MAX_BYTES: usize = 64 << 20;
@@ -203,33 +203,43 @@ impl Media {
             Some((size.width.0 as u32, size.height.0 as u32))
         });
         let (width, height) = preview_size(natural);
-        Some(
-            div()
-                .relative()
-                .flex_shrink_0()
-                .my_1()
-                .w(width)
-                .h(height)
-                .rounded(PREVIEW_RADIUS)
-                .bg(palette.control)
-                .when_some(image, |this, image| {
-                    this.child(
-                        img(image)
-                            .size_full()
-                            .rounded(PREVIEW_RADIUS)
-                            .object_fit(ObjectFit::Cover),
-                    )
-                })
-                .child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .rounded(PREVIEW_RADIUS)
-                        .border_1()
-                        .border_color(palette.separator),
-                ),
-        )
+        Some(picture(image, width, height, palette).my_1())
     }
+
+    pub(super) fn tile(&self, preview: &ImagePreview, side: Pixels, palette: &Palette) -> Div {
+        picture(self.preview_image(preview), side, side, palette)
+    }
+}
+
+fn picture(
+    image: Option<Arc<RenderImage>>,
+    width: Pixels,
+    height: Pixels,
+    palette: &Palette,
+) -> Div {
+    div()
+        .relative()
+        .flex_shrink_0()
+        .w(width)
+        .h(height)
+        .rounded(PREVIEW_RADIUS)
+        .bg(palette.control)
+        .when_some(image, |this, image| {
+            this.child(
+                img(image)
+                    .size_full()
+                    .rounded(PREVIEW_RADIUS)
+                    .object_fit(ObjectFit::Cover),
+            )
+        })
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(PREVIEW_RADIUS)
+                .border_1()
+                .border_color(palette.separator),
+        )
 }
 
 pub(super) fn release(image: Option<Arc<RenderImage>>, cx: &mut Context<AppShell>) {
@@ -304,13 +314,12 @@ impl AppShell {
             .iter()
             .enumerate()
             .filter(|(_, row)| {
-                let Row::Message { message, .. } = row else {
-                    return false;
-                };
-                message
-                    .preview
-                    .as_ref()
-                    .is_some_and(|preview| preview.media.uri == uri)
+                row.messages().any(|(_, message)| {
+                    message
+                        .preview
+                        .as_ref()
+                        .is_some_and(|preview| preview.media.uri == uri)
+                })
             })
             .map(|(index, _)| index)
             .collect();

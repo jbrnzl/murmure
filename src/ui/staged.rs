@@ -91,6 +91,20 @@ fn png(bytes: &[u8]) -> Option<Vec<u8>> {
     Some(png)
 }
 
+pub(super) fn discard(staged: Vec<Staged>, cx: &mut Context<AppShell>) {
+    for staged in staged {
+        release(staged.thumbnail, cx);
+    }
+}
+
+pub(super) fn summary(staged: &[Staged]) -> Option<SharedString> {
+    match staged {
+        [] => None,
+        [one] => Some(one.name.clone()),
+        many => Some(format!("{} files", many.len()).into()),
+    }
+}
+
 impl AppShell {
     pub(super) fn paste(&mut self, item: &ClipboardItem, cx: &mut Context<Self>) -> bool {
         let mut taken = false;
@@ -160,12 +174,6 @@ impl AppShell {
         if index < self.staged.len() {
             release(self.staged.remove(index).thumbnail, cx);
             cx.notify();
-        }
-    }
-
-    pub(super) fn clear_staged(&mut self, cx: &mut Context<Self>) {
-        for staged in std::mem::take(&mut self.staged) {
-            release(staged.thumbnail, cx);
         }
     }
 

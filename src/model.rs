@@ -174,6 +174,12 @@ pub enum Row {
         leads_group: bool,
         ends_group: bool,
     },
+    Album {
+        key: SharedString,
+        items: Vec<(SharedString, Message)>,
+        leads_group: bool,
+        ends_group: bool,
+    },
 }
 
 impl Row {
@@ -181,7 +187,33 @@ impl Row {
         match self {
             Row::LoadOlder => "load-older",
             Row::Unread => "unread",
-            Row::Day { key, .. } | Row::Message { key, .. } => key,
+            Row::Day { key, .. } | Row::Message { key, .. } | Row::Album { key, .. } => key,
+        }
+    }
+
+    pub fn messages(&self) -> impl Iterator<Item = (&SharedString, &Message)> {
+        let (one, many) = match self {
+            Row::Message { key, message, .. } => (Some((key, &**message)), &[][..]),
+            Row::Album { items, .. } => (None, &items[..]),
+            _ => (None, &[][..]),
+        };
+        one.into_iter()
+            .chain(many.iter().map(|(key, message)| (key, message)))
+    }
+
+    pub fn group_mut(&mut self) -> Option<(&mut bool, &mut bool)> {
+        match self {
+            Row::Message {
+                leads_group,
+                ends_group,
+                ..
+            }
+            | Row::Album {
+                leads_group,
+                ends_group,
+                ..
+            } => Some((leads_group, ends_group)),
+            _ => None,
         }
     }
 }

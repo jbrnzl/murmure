@@ -15,6 +15,7 @@ use gpui_kit::{
 use super::emoji::{self, EmojiPicked, EmojiPicker};
 use super::message::{Compose, MessageAction};
 use super::shell::AppShell;
+use super::staged::{self, Staged};
 use crate::matrix::{Mention, MessageId, Outgoing};
 use crate::model::{Member, Quote, excerpt};
 use crate::theme::Palette;
@@ -43,6 +44,7 @@ pub(super) struct Suggest {
 pub(super) struct Draft {
     content: InputContent,
     reply: Option<(MessageId, Quote)>,
+    staged: Vec<Staged>,
 }
 
 pub(super) enum EmojiTarget {
@@ -259,10 +261,12 @@ impl AppShell {
     pub(super) fn draft_preview(&self, room_id: &SharedString) -> Option<SharedString> {
         let draft = self.drafts.get(room_id)?;
         let text = excerpt(draft.content.text());
-        Some(if text.is_empty() {
-            "Reply".into()
-        } else {
+        Some(if !text.is_empty() {
             text
+        } else if let Some(files) = staged::summary(&draft.staged) {
+            files
+        } else {
+            "Reply".into()
         })
     }
 
@@ -274,18 +278,26 @@ impl AppShell {
         let Some(room_id) = self.selected.clone() else {
             return;
         };
-        if matches!(self.compose, Compose::Edit(..)) {
-            return;
-        }
-        let content = self.composer.read(cx).content();
-        let reply = match std::mem::replace(&mut self.compose, Compose::Message) {
-            Compose::Reply(to, quote) => Some((to, quote)),
-            _ => None,
+        let staged = std::mem::take(&mut self.staged);
+        let (content, reply) = match &self.compose {
+            Compose::Edit(..) => (InputContent::new(""), None),
+            _ => {
+                let content = self.composer.read(cx).content();
+                self.fill_composer(InputContent::new(""), cx);
+                match std::mem::replace(&mut self.compose, Compose::Message) {
+                    Compose::Reply(to, quote) => (content, Some((to, quote))),
+                    _ => (content, None),
+                }
+            }
         };
-        if reply.is_some() || !content.text().trim().is_empty() {
-            self.drafts.insert(room_id, Draft { content, reply });
+        if reply.is_some() || !staged.is_empty() || !content.text().trim().is_empty() {
+            let draft = Draft {
+                content,
+                reply,
+                staged,
+            };
+            self.drafts.insert(room_id, draft);
         }
-        self.fill_composer(InputContent::new(""), cx);
     }
 
     pub(super) fn restore_draft(&mut self, cx: &mut Context<Self>) {
@@ -299,7 +311,20 @@ impl AppShell {
         if let Some((to, quote)) = draft.reply {
             self.compose = Compose::Reply(to, quote);
         }
+        self.staged = draft.staged;
         self.fill_composer(draft.content, cx);
+    }
+
+    pub(super) fn discard_draft(&mut self, room_id: &SharedString, cx: &mut Context<Self>) {
+        if let Some(draft) = self.drafts.remove(room_id) {
+            staged::discard(draft.staged, cx);
+        }
+    }
+
+    pub(super) fn discard_drafts(&mut self, cx: &mut Context<Self>) {
+        for (_, draft) in std::mem::take(&mut self.drafts) {
+            staged::discard(draft.staged, cx);
+        }
     }
 
     // A room change has no window at hand to fill the composer with.

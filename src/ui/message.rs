@@ -8,14 +8,14 @@ use gpui_kit::component::text::{TextView, TextViewStyle};
 use gpui_kit::component::{Icon, WindowExt as _, h_flex};
 use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, App, BoxShadow, ClickEvent, ClipboardItem, Context,
-    Div, FontWeight, Hsla, Pixels, SharedString, Stateful, WeakEntity, Window, actions, black, div,
-    ease_out_quint, prelude::*, px, rems, transparent_black,
+    Div, FontWeight, Hsla, MouseButton, Pixels, SharedString, Stateful, WeakEntity, Window,
+    actions, black, div, ease_out_quint, prelude::*, px, rems, transparent_black,
 };
 
 use super::composer::EmojiTarget;
 use super::shell::AppShell;
 use super::widgets::{hint, icon_button};
-use crate::matrix::{Command, MessageId, Outgoing};
+use crate::matrix::{Command, MessageId, Outgoing, is_user_link};
 use crate::model::{Message, Quote, Row};
 use crate::theme::Palette;
 
@@ -51,14 +51,11 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let message = self.rows.iter().find_map(|row| match row {
-            Row::Message {
-                key: row_key,
-                message,
-                ..
-            } if row_key == key => Some(Message::clone(message)),
-            _ => None,
-        });
+        let message = self
+            .rows
+            .iter()
+            .flat_map(Row::messages)
+            .find_map(|(held, message)| (held == key).then(|| message.clone()));
         let Some(message) = message else {
             return;
         };
@@ -273,6 +270,13 @@ pub(super) fn rich_text(html: &SharedString) -> TextView {
     TextView::html("body", html.clone())
         .style(TextViewStyle::default().paragraph_gap(rems(0.4)))
         .selectable(false)
+        .on_link_click(|url, event, _, cx| {
+            let secondary =
+                matches!(event, ClickEvent::Mouse(click) if click.up.button == MouseButton::Right);
+            if !secondary && !is_user_link(url) {
+                cx.open_url(url);
+            }
+        })
 }
 
 pub(super) fn edited_mark(color: Hsla) -> Div {

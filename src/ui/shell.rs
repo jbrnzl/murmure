@@ -28,7 +28,7 @@ use super::viewer::Viewer;
 use super::widgets::tint;
 
 use crate::flavor;
-use crate::matrix::{Command, Event, Matrix, Upload};
+use crate::matrix::{Command, Event, Matrix};
 use crate::model::{Account, Member, Room, Row, Space, Trust};
 use crate::notify;
 use crate::prefs::Prefs;
@@ -70,7 +70,7 @@ pub struct AppShell {
     pub(super) selected: Option<SharedString>,
     pub(super) rows: Rc<Vec<Row>>,
     pub(super) loading_older: bool,
-    timeline_loaded: bool,
+    pub(super) timeline_loaded: bool,
     pub(super) focus_handle: FocusHandle,
     pub(super) command: Entity<CommandState>,
     pub(super) layer_open: bool,
@@ -93,6 +93,7 @@ pub struct AppShell {
     pub(super) suggest: Option<Suggest>,
     pub(super) suggest_dismissed: Option<usize>,
     pub(super) drafts: HashMap<SharedString, Draft>,
+    pub(super) arrived: Option<SharedString>,
     pub(super) emoji: Entity<EmojiPicker>,
     pub(super) emoji_target: Option<EmojiTarget>,
     pub(super) window: AnyWindowHandle,
@@ -178,7 +179,10 @@ impl AppShell {
             cx.subscribe(&composer, |this, _, event, cx| {
                 this.composer_typed(event, cx)
             }),
-            cx.observe_window_activation(window, |this, window, _| this.read_selected(window)),
+            cx.observe_window_activation(window, |this, window, _| {
+                this.read_selected(window);
+                this.window_left(window);
+            }),
         ];
         Self::open_from_notifications(window, cx);
 
@@ -230,6 +234,7 @@ impl AppShell {
             suggest: None,
             suggest_dismissed: None,
             drafts: HashMap::new(),
+            arrived: None,
             emoji,
             emoji_target: None,
             window: window.window_handle(),
@@ -260,7 +265,7 @@ impl AppShell {
                 self.spaces.clear();
                 self.active_space = None;
                 self.close_timeline(cx);
-                self.drafts.clear();
+                self.discard_drafts(cx);
                 self.media.clear(window, cx);
                 self.clear_notifications(cx);
             }
@@ -287,6 +292,7 @@ impl AppShell {
             }
             Event::Timeline { room_id, rows } => {
                 if self.selected.as_ref() == Some(&room_id) {
+                    let rows = self.mark_arrivals(rows, window);
                     self.apply_rows(rows, cx);
                 }
             }
@@ -305,7 +311,7 @@ impl AppShell {
                 if self.selected.as_ref() == Some(&room_id) {
                     self.close_timeline(cx);
                 }
-                self.drafts.remove(&room_id);
+                self.discard_draft(&room_id, cx);
             }
             Event::Invitations(invitations) => self.set_invitations(invitations, cx),
             Event::InviteFailed(room_id) => self.invite_failed(&room_id),
@@ -522,17 +528,15 @@ impl AppShell {
             files: true,
             directories: false,
             multiple: true,
-            prompt: Some("Send".into()),
+            prompt: Some("Attach".into()),
         });
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = paths.await else {
                 return;
             };
-            let _ = this.update(cx, |this, _| {
+            let _ = this.update(cx, |this, cx| {
                 if this.selected.as_ref() == Some(&room_id) {
-                    for path in paths {
-                        this.matrix.send(Command::Upload(Upload::File(path)));
-                    }
+                    this.stage_paths(paths, cx);
                 }
             });
         })
@@ -545,10 +549,10 @@ impl AppShell {
         self.rows = Rc::new(Vec::new());
         self.timeline_loaded = false;
         self.loading_older = false;
+        self.arrived = None;
         self.members.clear();
         self.close_typing();
         self.drop_compose(cx);
-        self.clear_staged(cx);
         self.close_viewer(cx);
         self.scroller.update(cx, |state, cx| state.reset(0, cx));
     }
@@ -588,7 +592,7 @@ impl AppShell {
             && new_head > old_head
             && old[..old_head]
                 .iter()
-                .all(|row| !matches!(row, Row::Message { .. }));
+                .all(|row| row.messages().next().is_none());
 
         self.scroller.update(cx, |state, cx| {
             let top = state.logical_scroll_top();
@@ -628,6 +632,7 @@ impl AppShell {
         if body.body.is_empty() && uploads.is_empty() {
             return;
         }
+        self.arrived = None;
         for upload in uploads {
             self.matrix.send(Command::Upload(upload));
         }

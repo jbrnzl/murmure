@@ -6,7 +6,7 @@ use gpui_kit::component::{Icon, h_flex};
 use gpui_kit::{
     Animation, AnimationExt as _, BoxShadow, Context, Div, FontWeight, MouseButton, ObjectFit,
     Pixels, RenderImage, SharedString, Stateful, StyledImage as _, Window, black, div,
-    ease_out_quint, img, prelude::*, px, white,
+    ease_out_quint, img, prelude::*, px,
 };
 
 use super::decode::Fit;
@@ -15,7 +15,7 @@ use super::shell::AppShell;
 use super::widgets::hint;
 use crate::matrix::Command;
 use crate::model::{Attachment, ImagePreview, Message};
-use crate::theme::HEADER_HEIGHT;
+use crate::theme::{HEADER_HEIGHT, Palette};
 
 // Fills a 4K window, and its texture fits on any GPU.
 pub(super) const FIT: Fit = Fit {
@@ -108,11 +108,12 @@ impl AppShell {
             .clone()
             .or_else(|| self.media.preview_image(&viewer.preview));
         let (width, height) = fitted(viewer, image.as_deref(), window);
+        let palette = Palette::of(cx);
         let picture = div()
             .w(width)
             .h(height)
             .rounded(px(6.))
-            .bg(white().opacity(0.06))
+            .bg(palette.control)
             .shadow(vec![
                 BoxShadow::new(px(0.), px(12.), black().opacity(0.35)).blur_radius(px(40.)),
             ])
@@ -136,7 +137,6 @@ impl AppShell {
                 div()
                     .flex_shrink_0()
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(white().opacity(0.92))
                     .child(viewer.sender.clone()),
             )
             .child(
@@ -144,16 +144,16 @@ impl AppShell {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_color(white().opacity(0.6))
+                    .text_color(palette.text_muted)
                     .child(viewer.attachment.name.clone()),
             )
             .child(
-                button("viewer-save", IconName::Download)
+                button("viewer-save", IconName::Download, &palette)
                     .tooltip(hint("Save…"))
                     .on_click(cx.listener(|this, _, _, cx| this.save_viewed(cx))),
             )
             .child(
-                button("viewer-close", IconName::X)
+                button("viewer-close", IconName::X, &palette)
                     .tooltip(hint("Close"))
                     .on_click(cx.listener(|this, _, window, cx| this.dismiss_viewer(window, cx))),
             );
@@ -165,7 +165,8 @@ impl AppShell {
             .occlude()
             .flex()
             .flex_col()
-            .bg(black().opacity(0.82))
+            .bg(palette.surface.opacity(0.96))
+            .text_color(palette.text)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| this.dismiss_viewer(window, cx)),
@@ -216,7 +217,8 @@ fn fitted(viewer: &Viewer, image: Option<&RenderImage>, window: &Window) -> (Pix
     (px(width * scale / density), px(height * scale / density))
 }
 
-fn button(id: &'static str, icon: IconName) -> Stateful<Div> {
+fn button(id: &'static str, icon: IconName, palette: &Palette) -> Stateful<Div> {
+    let (hover, text) = (palette.hover, palette.text);
     div()
         .id(id)
         .flex()
@@ -225,8 +227,8 @@ fn button(id: &'static str, icon: IconName) -> Stateful<Div> {
         .justify_center()
         .size(px(28.))
         .rounded_full()
-        .text_color(white().opacity(0.8))
-        .hover(|style| style.bg(white().opacity(0.14)).text_color(white()))
+        .text_color(palette.text_muted)
+        .hover(move |style| style.bg(hover).text_color(text))
         .on_mouse_down(MouseButton::Left, |_, window, cx| {
             window.prevent_default();
             cx.stop_propagation();
