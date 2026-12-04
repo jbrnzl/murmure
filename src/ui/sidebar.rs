@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -8,9 +8,10 @@ use gpui_kit::component::{Icon, InteractiveElementExt as _, h_flex, v_flex};
 use gpui_kit::{
     Anchor, Animation, AnimationExt as _, AnyElement, Context, Div, ElementId, Empty, FontWeight,
     Pixels, SharedString, SpringAnimation, Stateful, Window, div, ease_out_quint, prelude::*, px,
+    sampled_easing,
 };
 
-use super::motion::{BOUNCE, SNAP, rise, roll};
+use super::motion::{BOUNCE, DRIFT, SNAP, rise, roll};
 use super::shell::{AppShell, NewConversation, OpenSettings, RoomAction, ToggleSidebar};
 use super::widgets::{
     ROW_HEIGHT, ROW_RADIUS, avatar_radius, hint_for, icon_button, list_row, list_row_text,
@@ -28,10 +29,16 @@ const DOCK_PAD: Pixels = px(5.);
 const DOCK_BUTTON: Pixels = px(44.);
 const DOCK_GAP: Pixels = px(2.);
 const DOCK_BOTTOM: Pixels = px(16.);
+const FACE: Pixels = px(42.);
 const PILE: usize = 3;
 const PILE_FACE: Pixels = px(22.);
+const PILE_RING: Pixels = px(1.5);
 const PILE_LAP: Pixels = px(-8.);
-const PILE_SPREAD: Pixels = px(3.);
+const PILE_STEP: Pixels = px(17.);
+const STACK_HEIGHT: Pixels = px(46.);
+const STACK_GAP: Pixels = px(6.);
+const STACK_INSET: Pixels = px(9.);
+const STAGGER: Duration = Duration::from_millis(90);
 
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(super) enum Filter {
@@ -77,78 +84,156 @@ impl AppShell {
         let palette = Palette::of(cx);
         let width = px(self.prefs.sidebar_width);
         let filter = self.filter;
-        let turn = self.list_turn;
+        let list_turn = self.list_turn;
         let stacked = self.prefs.stack_muted;
+        let listed: Vec<&Room> = self
+            .rooms
+            .iter()
+            .filter(|room| {
+                let selected = self.selected.as_ref() == Some(&room.id);
+                // The open conversation stays listed once it is read.
+                self.in_space(room) && filter.shows(room.direct, is_unread(room) || selected)
+            })
+            .collect();
+        let last = listed
+            .iter()
+            .filter(|room| room.muted)
+            .count()
+            .saturating_sub(1)
+            .min(PILE);
+        let (flight, spring) = sampled_easing(DRIFT, 0.002);
+        let span = flight + STAGGER * last as u32;
+        let turn = self
+            .stack_turned
+            .map(|at| at.elapsed())
+            .filter(|elapsed| *elapsed < span);
+        if turn.is_some() {
+            window.request_animation_frame();
+        }
+        // How far a muted row is back in the list: 0 in the pile, 1 in its place.
+        let level = |order: usize| {
+            let Some(elapsed) = turn else {
+                return if stacked { 0. } else { 1. };
+            };
+            let order = order.min(last);
+            let wait = STAGGER * if stacked { last - order } else { order } as u32;
+            let moved = spring(elapsed.saturating_sub(wait).as_secs_f32() / flight.as_secs_f32())
+                .clamp(0., 1.);
+            if stacked { 1. - moved } else { moved }
+        };
+        let pile_left = self.pile_left.get();
         let mut rows: Vec<AnyElement> = Vec::new();
         let mut muted: Vec<&Room> = Vec::new();
         let mut shown = 0;
+        let mut above = 0.;
         let mut chosen = None;
         for invitation in &self.invites.list {
             if !filter.shows(invitation.direct, true) {
                 continue;
             }
             if self.selected.as_ref() == Some(&invitation.id) {
-                chosen = Some(shown);
+                chosen = Some((above, 1.));
             }
-            let id = SharedString::from(format!("in-{turn}-{}", invitation.id));
+            let id = SharedString::from(format!("in-{list_turn}-{}", invitation.id));
             let row = self.render_invitation_row(invitation, &palette, cx);
             rows.push(rise(id, shown, row).into_any_element());
             shown += 1;
+            above += 1.;
         }
-        for room in &self.rooms {
+        for room in listed {
             let selected = self.selected.as_ref() == Some(&room.id);
-            // The open conversation stays listed once it is read.
-            if !self.in_space(room) || !filter.shows(room.direct, is_unread(room) || selected) {
+            let id = SharedString::from(format!("in-{list_turn}-{}", room.id));
+            if !room.muted {
+                if selected {
+                    chosen = Some((above, 1.));
+                }
+                let row = self.render_room(room, false, &palette, cx);
+                rows.push(rise(id, shown, row).into_any_element());
+                shown += 1;
+                above += 1.;
                 continue;
             }
-            let tucked = stacked && room.muted;
-            if selected && !tucked {
-                chosen = Some(shown);
+            let order = muted.len();
+            let open = level(order);
+            let flying = turn.is_some() && order < PILE;
+            if selected && open > 0. {
+                chosen = Some((above, open));
             }
-            let id = SharedString::from(format!("in-{turn}-{}", room.id));
-            let row = rise(id, shown, self.render_room(room, &palette, cx));
-            if room.muted {
-                muted.push(room);
-                // Same spring as the highlight, so it follows the rows it sits under.
-                let slot = div().overflow_hidden().child(row).with_spring(
-                    SharedString::from(format!("tuck-{}", room.id)),
-                    SpringAnimation::new(SNAP).to(!tucked),
-                    |this, phase| {
-                        this.h(ROW_HEIGHT * phase.0.max(0.))
-                            .opacity(phase.0.clamp(0., 1.))
-                    },
-                );
-                rows.push(slot.into_any_element());
-            } else {
-                rows.push(row.into_any_element());
-            }
-            if !tucked {
+            let flyer = flying.then(|| {
+                let away = 1. - open;
+                let size = PILE_FACE + (FACE - PILE_FACE) * open;
+                let home = (ROW_HEIGHT - FACE) / 2. - PILE_RING;
+                let pile_x = pile_left + PILE_STEP * order as f32;
+                let pile_y = (STACK_HEIGHT - PILE_FACE) / 2.
+                    - PILE_RING
+                    - STACK_HEIGHT
+                    - STACK_GAP
+                    - ROW_HEIGHT * above;
+                // Sideways first, then up: the face leaves its row on a curve.
+                div()
+                    .absolute()
+                    .left(home + (pile_x - home) * away.powf(0.75))
+                    .top(home + (pile_y - home) * away.powf(1.5))
+                    .p(PILE_RING)
+                    .rounded(avatar_radius(size + PILE_RING * 2., room.direct))
+                    .bg(palette.raised.opacity(away))
+                    .child(
+                        self.media
+                            .avatar(room.avatar.as_ref(), &room.name, size, room.direct),
+                    )
+            });
+            let row = rise(id, shown, self.render_room(room, flying, &palette, cx));
+            rows.push(
+                div()
+                    .relative()
+                    .child(
+                        div()
+                            .overflow_hidden()
+                            .h(ROW_HEIGHT * open)
+                            .opacity(open * open)
+                            .child(row),
+                    )
+                    .children(flyer)
+                    .into_any_element(),
+            );
+            muted.push(room);
+            if open > 0. {
                 shown += 1;
             }
+            above += open;
         }
         let empty = (shown == 0 && muted.is_empty()).then(|| match filter {
             Filter::Unread => "Nothing unread.",
             _ if self.space().is_some() => "No conversation in this space.",
             _ => "No conversation yet.",
         });
-        let stack =
-            (!muted.is_empty()).then(|| self.render_muted_stack(&muted, &palette, window, cx));
-        let highlight = chosen.map(|index| {
-            div()
+        let stack = (!muted.is_empty()).then(|| {
+            let piled = 1. - level(PILE);
+            self.render_muted_stack(&muted, piled, turn.is_some(), span, &palette, window, cx)
+        });
+        let highlight = chosen.map(|(above, open)| {
+            let bar = div()
                 .absolute()
                 .left_0()
                 .right_0()
-                .h(ROW_HEIGHT)
+                .h(ROW_HEIGHT * open)
+                .opacity(open)
                 .rounded(ROW_RADIUS)
                 .bg(palette.raised)
                 .border_1()
                 .border_color(palette.raised_border)
-                .shadow(soft_shadow())
-                .with_spring(
-                    "row-highlight",
-                    SpringAnimation::new(SNAP).to(ROW_HEIGHT * index as f32),
-                    |this, top| this.top(top),
-                )
+                .shadow(soft_shadow());
+            let top = ROW_HEIGHT * above;
+            // The rows above move every frame while the pile turns, so the bar is placed, not sprung.
+            if turn.is_some() {
+                return bar.top(top).into_any_element();
+            }
+            bar.with_spring(
+                "row-highlight",
+                SpringAnimation::new(SNAP).to(top),
+                |this, top| this.top(top),
+            )
+            .into_any_element()
         });
         let docked = !self.spaces.is_empty();
 
@@ -518,9 +603,24 @@ impl AppShell {
             }))
     }
 
+    fn turn_stack(&mut self, span: Duration, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        // A turn reversed midway resumes from where the faces are.
+        let left = self
+            .stack_turned
+            .map_or(Duration::ZERO, |at| span.saturating_sub(now - at));
+        self.stack_turned = (!cx.reduce_motion()).then_some(now - left);
+        self.prefs.stack_muted = !self.prefs.stack_muted;
+        self.save_prefs(cx);
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn render_muted_stack(
         &self,
         muted: &[&Room],
+        piled: f32,
+        turning: bool,
+        span: Duration,
         palette: &Palette,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -542,23 +642,8 @@ impl AppShell {
             .sum();
         let mention = muted.iter().any(|room| room.highlight);
         let more = muted.len().saturating_sub(PILE);
-        let faces: Vec<Div> = muted
-            .iter()
-            .take(PILE)
-            .map(|room| {
-                div()
-                    .flex_shrink_0()
-                    .p(px(1.5))
-                    .rounded(avatar_radius(PILE_FACE + px(3.), room.direct))
-                    .bg(raised)
-                    .child(self.media.avatar(
-                        room.avatar.as_ref(),
-                        &room.name,
-                        PILE_FACE,
-                        room.direct,
-                    ))
-            })
-            .collect();
+        let faces = muted.len().min(PILE);
+        let pile_width = PILE_FACE + PILE_RING * 2. + PILE_STEP * (faces - 1) as f32;
         let badge = (unread > 0).then(|| {
             let (fill, ink) = if mention {
                 (palette.accent, palette.on_accent)
@@ -574,34 +659,46 @@ impl AppShell {
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(ink)
         });
-        let pile = h_flex().min_w_0().gap_1p5().with_spring(
-            "muted-pile",
-            SpringAnimation::new(BOUNCE).to(on),
-            move |this, phase| {
-                let level = phase.0.max(0.);
-                let lap = PILE_SPREAD + (PILE_LAP - PILE_SPREAD) * level;
-                this.opacity(level.min(1.))
-                    .child(
-                        h_flex().children(
-                            faces
-                                .into_iter()
-                                .enumerate()
-                                .map(|(index, face)| face.when(index > 0, |this| this.ml(lap))),
-                        ),
-                    )
-                    .when(more > 0, |this| {
-                        this.child(
-                            div()
-                                .flex_shrink_0()
-                                .text_size(px(11.5))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(text_faint)
-                                .child(format!("+{more}")),
-                        )
-                    })
-                    .children(badge)
-            },
-        );
+        let pile = h_flex()
+            .min_w_0()
+            .gap_1p5()
+            .when(piled > 0. || turning, |this| {
+                this.child(if turning {
+                    div().flex_shrink_0().w(pile_width)
+                } else {
+                    h_flex().children(muted.iter().take(PILE).enumerate().map(|(index, room)| {
+                        div()
+                            .flex_shrink_0()
+                            .p(PILE_RING)
+                            .rounded(avatar_radius(PILE_FACE + PILE_RING * 2., room.direct))
+                            .bg(raised)
+                            .when(index > 0, |this| this.ml(PILE_LAP))
+                            .child(self.media.avatar(
+                                room.avatar.as_ref(),
+                                &room.name,
+                                PILE_FACE,
+                                room.direct,
+                            ))
+                    }))
+                })
+                .child(
+                    h_flex()
+                        .gap_1p5()
+                        .opacity(piled)
+                        .when(more > 0, |this| {
+                            this.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_size(px(11.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(text_faint)
+                                    .child(format!("+{more}")),
+                            )
+                        })
+                        .children(badge),
+                )
+            });
+        let pile_left = self.pile_left.clone();
         let knob = div()
             .absolute()
             .top(px(2.))
@@ -615,22 +712,25 @@ impl AppShell {
             );
 
         h_flex()
+            .on_children_prepainted(move |bounds, window, _| {
+                let left = bounds[2].left() - bounds[0].left() + STACK_INSET;
+                if pile_left.replace(left) != left {
+                    window.request_animation_frame();
+                }
+            })
             .id("stack-muted")
             .flex_shrink_0()
             .gap_2()
-            .h(px(46.))
+            .h(STACK_HEIGHT)
             .pl(px(8.))
             .pr_3()
-            .mb(px(6.))
+            .mb(STACK_GAP)
             .rounded_full()
             .bg(raised)
             .border_1()
             .border_color(raised_border)
             .shadow(soft_shadow())
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.prefs.stack_muted = !this.prefs.stack_muted;
-                this.save_prefs(cx);
-            }))
+            .on_click(cx.listener(move |this, _, _, cx| this.turn_stack(span, cx)))
             .child(
                 div()
                     .flex()
@@ -671,6 +771,7 @@ impl AppShell {
     fn render_room(
         &self,
         room: &Room,
+        lifted: bool,
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -752,10 +853,12 @@ impl AppShell {
 
         let row = list_row(ElementId::from(room.id.clone()), selected, palette)
             .on_click(cx.listener(move |this, _, _, cx| this.select_room(room_id.clone(), cx)))
-            .child(
+            .child(if lifted {
+                div().flex_shrink_0().size(FACE)
+            } else {
                 self.media
-                    .avatar(room.avatar.as_ref(), &room.name, px(42.), room.direct),
-            )
+                    .avatar(room.avatar.as_ref(), &room.name, FACE, room.direct)
+            })
             .child(list_row_text(
                 room.name.clone(),
                 room.time.clone(),

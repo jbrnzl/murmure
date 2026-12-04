@@ -7,6 +7,7 @@ use gpui_kit::{
 
 pub const SNAP: SpringConfig = SpringConfig::new(260., 26., 1.);
 pub const BOUNCE: SpringConfig = SpringConfig::new(300., 17., 1.);
+pub const DRIFT: SpringConfig = SpringConfig::new(150., 20., 1.);
 
 const RISE: Duration = Duration::from_millis(420);
 const STAGGER: Duration = Duration::from_millis(28);

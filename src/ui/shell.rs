@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -78,6 +78,8 @@ pub struct AppShell {
     pub(super) filter: Filter,
     pub(super) filter_slots: Rc<RefCell<Vec<Bounds<Pixels>>>>,
     pub(super) list_turn: usize,
+    pub(super) stack_turned: Option<Instant>,
+    pub(super) pile_left: Rc<Cell<Pixels>>,
     pub(super) header_hover: Option<usize>,
     pub(super) entered: Instant,
     pub(super) landed: Option<(Instant, usize)>,
@@ -241,6 +243,8 @@ impl AppShell {
             filter: Filter::default(),
             filter_slots: Rc::default(),
             list_turn: 0,
+            stack_turned: None,
+            pile_left: Rc::default(),
             header_hover: None,
             entered: Instant::now(),
             landed: None,
