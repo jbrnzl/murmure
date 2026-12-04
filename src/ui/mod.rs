@@ -11,6 +11,7 @@ mod message;
 mod motion;
 mod notifications;
 mod panel;
+mod reaction;
 mod reading;
 mod search;
 mod settings;

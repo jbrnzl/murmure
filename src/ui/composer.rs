@@ -350,7 +350,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         self.suggest = None;
-        self.reacting = None;
+        self.close_reactions(cx);
         self.emoji_target = Some(target);
         self.emoji.update(cx, |picker, cx| picker.reset(window, cx));
         cx.notify();
@@ -383,7 +383,8 @@ impl AppShell {
                 state.focus(window, cx);
             }),
             Some(EmojiTarget::Reaction { key, .. }) => {
-                self.run_message_action(&key, MessageAction::React(emoji.into()), window, cx);
+                let launch = MessageAction::Launch(emoji.into(), None);
+                self.run_message_action(&key, launch, window, cx);
                 self.composer
                     .update(cx, |state, cx| state.focus(window, cx));
             }

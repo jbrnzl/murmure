@@ -16,9 +16,10 @@ use super::files::file_chip;
 use super::media::Media;
 use super::message::{
     Compose, HOVER_GROUP, MessageAction, act, action_bar, deleted, edited_mark, is_actionable,
-    message_menu, message_row, quote, reactions, rich_text,
+    message_menu, message_row, quote, rich_text,
 };
 use super::motion::{SNAP, land, rise, roll};
+use super::reaction::{ReactionFrame, reactions};
 use super::reading::{receipts, unread_divider};
 use super::search::FindInConversation;
 use super::shell::{AppShell, ToggleInfo};
@@ -77,7 +78,7 @@ impl AppShell {
         let shell = cx.weak_entity();
         let media = self.media.clone();
         let loading_older = self.loading_older;
-        let reacting = self.reacting.clone();
+        let reaction = self.reaction_frame(window);
         let found = self.found();
         let direct = room.direct;
         let timeline = if rows.is_empty() {
@@ -90,30 +91,34 @@ impl AppShell {
         } else {
             let entered = self.entered;
             let landed = self.landed;
-            MessageScroller::new("timeline", self.scroller.clone(), move |index, _, cx| {
-                let palette = Palette::of(cx);
-                let Some(row) = rows.get(index) else {
-                    return div().into_any_element();
-                };
-                let state = RowState {
-                    loading_older,
-                    direct,
-                    reacting: reacting.as_ref(),
-                    found: found.as_ref(),
-                };
-                let content = render_row(row, state, &palette, &shell, &media);
-                // Only while the motion plays: a row scrolled back in must not replay it.
-                let lands =
-                    landed.is_some_and(|(at, first)| index >= first && at.elapsed() < LANDING);
-                if lands {
-                    land(("landed", index), content).into_any_element()
-                } else if entered.elapsed() < ENTERING {
-                    let order = ENTER_ROWS.saturating_sub(rows.len() - 1 - index);
-                    rise(("entered", index), order, content).into_any_element()
-                } else {
-                    content
-                }
-            })
+            MessageScroller::new(
+                "timeline",
+                self.scroller.clone(),
+                move |index, window, cx| {
+                    let palette = Palette::of(cx);
+                    let Some(row) = rows.get(index) else {
+                        return div().into_any_element();
+                    };
+                    let state = RowState {
+                        loading_older,
+                        direct,
+                        reaction: reaction.as_ref(),
+                        found: found.as_ref(),
+                    };
+                    let content = render_row(row, state, &palette, &shell, &media, window, cx);
+                    // Only while the motion plays: a row scrolled back in must not replay it.
+                    let lands =
+                        landed.is_some_and(|(at, first)| index >= first && at.elapsed() < LANDING);
+                    if lands {
+                        land(("landed", index), content).into_any_element()
+                    } else if entered.elapsed() < ENTERING {
+                        let order = ENTER_ROWS.saturating_sub(rows.len() - 1 - index);
+                        rise(("entered", index), order, content).into_any_element()
+                    } else {
+                        content
+                    }
+                },
+            )
             .with_list_style(StyleRefinement::default().pt_2().pb_4())
             .with_row_style(StyleRefinement::default().px_0().pb_0())
             .flex_1()
@@ -629,7 +634,7 @@ fn marked_lane(content: impl IntoElement, mark: Option<Hsla>) -> Div {
 struct RowState<'a> {
     loading_older: bool,
     direct: bool,
-    reacting: Option<&'a SharedString>,
+    reaction: Option<&'a ReactionFrame>,
     found: Option<&'a SharedString>,
 }
 
@@ -639,11 +644,13 @@ fn render_row(
     palette: &Palette,
     shell: &WeakEntity<AppShell>,
     media: &Media,
+    window: &mut Window,
+    cx: &mut App,
 ) -> AnyElement {
     let RowState {
         loading_older,
         direct,
-        reacting,
+        reaction,
         found,
     } = state;
     match row {
@@ -693,10 +700,12 @@ fn render_row(
                 leads_group: *leads_group,
                 ends_group: *ends_group,
                 direct,
-                reacting: reacting == Some(key),
                 found: found == Some(key),
+                reaction: reaction.filter(|frame| frame.key == *key),
             };
-            let row = render_message(key, message, shape, palette, media, shell);
+            let chips = (!message.reactions.is_empty())
+                .then(|| reactions(key, message, shape.reaction, palette, shell, window, cx));
+            let row = render_message(key, message, shape, chips, palette, media, shell);
             if is_actionable(message) {
                 message_menu(row, key, message, shell).into_any_element()
             } else {
@@ -713,7 +722,7 @@ fn render_row(
                 leads_group: *leads_group,
                 ends_group: *ends_group,
                 direct,
-                reacting: false,
+                reaction: None,
                 found: items.iter().any(|(key, _)| found == Some(key)),
             };
             render_album(key, items, shape, palette, media, shell).into_any_element()
@@ -722,12 +731,18 @@ fn render_row(
 }
 
 #[derive(Clone, Copy)]
-struct Shape {
+struct Shape<'a> {
     leads_group: bool,
     ends_group: bool,
     direct: bool,
-    reacting: bool,
     found: bool,
+    reaction: Option<&'a ReactionFrame>,
+}
+
+impl Shape<'_> {
+    fn picking(&self) -> bool {
+        self.reaction.is_some_and(|frame| frame.level > 0.)
+    }
 }
 
 fn bubble(message: &Message, palette: &Palette) -> Div {
@@ -828,16 +843,20 @@ fn render_message(
     key: &SharedString,
     message: &Message,
     shape: Shape,
+    reactions: Option<Div>,
     palette: &Palette,
     media: &Media,
     shell: &WeakEntity<AppShell>,
 ) -> Stateful<Div> {
     let content = message_content(key, message, palette, media, shell)
         .when(message.pending, |this| this.opacity(0.55));
+    let content = match shape.reaction {
+        Some(frame) => frame.picker(content, key, message, palette, shell),
+        None => content,
+    };
+    let picking = shape.picking();
     let bar =
-        is_actionable(message).then(|| action_bar(key, message, shape.reacting, palette, shell));
-    let reactions =
-        (!message.reactions.is_empty()).then(|| reactions(key, message, palette, shell));
+        (is_actionable(message) && !picking).then(|| action_bar(key, message, palette, shell));
     let parts = Parts {
         content,
         bar,
@@ -923,6 +942,7 @@ fn frame(
     let named = leads_group && !own && !direct;
     let stamped = ends_group && (own || direct);
     let inset = if own || direct { px(0.) } else { AVATAR_SLOT };
+    let picking = shape.picking();
 
     let line = h_flex()
         .min_w_0()
@@ -930,7 +950,7 @@ fn frame(
         .when(own, |this| this.flex_row_reverse())
         .child(parts.content)
         .children(parts.bar)
-        .when(!named && !stamped, |this| {
+        .when(!named && !stamped && !picking, |this| {
             this.child(
                 div()
                     .flex_shrink_0()
@@ -1021,6 +1041,10 @@ fn frame(
         .children(parts.thread.map(|thread| div().pl(inset).child(thread)))
         .children(footer);
 
+    let column = match shape.reaction {
+        Some(frame) => frame.stage(column, message),
+        None => column,
+    };
     let mark = shape.found.then(|| palette.accent.opacity(0.12));
     message_row(key)
         .pt(if leads_group { px(14.) } else { px(3.) })

@@ -21,6 +21,7 @@ use super::layer::LayerAction;
 use super::media::Media;
 use super::message::Compose;
 use super::panel::QuickPanel;
+use super::reaction::Reacting;
 use super::reading::{Typing, unread_index};
 use super::search::Search;
 use super::sidebar::{Filter, ResizeSidebar};
@@ -106,7 +107,7 @@ pub struct AppShell {
     pub(super) recovery_key: Entity<InputState>,
     pub(super) composer: Entity<TextareaState>,
     pub(super) compose: Compose,
-    pub(super) reacting: Option<SharedString>,
+    pub(super) reacting: Option<Reacting>,
     pub(super) staged: Vec<Staged>,
     pub(super) viewer: Option<Viewer>,
     pub(super) typing: Typing,

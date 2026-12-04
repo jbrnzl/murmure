@@ -9,11 +9,11 @@ use gpui_kit::component::{Icon, WindowExt as _, h_flex};
 use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, App, BoxShadow, ClickEvent, ClipboardItem, Context,
     Div, FontWeight, Hsla, MouseButton, Pixels, SharedString, Stateful, WeakEntity, Window,
-    actions, black, div, ease_out_quint, prelude::*, px, rems, transparent_black,
+    actions, black, div, ease_out_quint, prelude::*, px, rems,
 };
 
 use super::composer::EmojiTarget;
-use super::motion::rise;
+use super::reaction::QUICK_REACTIONS;
 use super::shell::AppShell;
 use super::widgets::{hint, icon_button};
 use crate::matrix::{Command, MessageId, Outgoing, is_user_link};
@@ -22,7 +22,6 @@ use crate::theme::Palette;
 
 actions!(murmure, [CancelCompose]);
 
-const QUICK_REACTIONS: [&str; 6] = ["👍", "❤️", "😂", "😮", "😢", "🎉"];
 pub(super) const HOVER_GROUP: &str = "message";
 const STRIP_HEIGHT: Pixels = px(34.);
 
@@ -32,6 +31,7 @@ pub(super) enum MessageAction {
     Thread,
     PickReaction,
     React(SharedString),
+    Launch(SharedString, Option<usize>),
     Copy,
     Edit,
     Delete,
@@ -61,7 +61,12 @@ impl AppShell {
         let Some(message) = message else {
             return;
         };
-        self.reacting = None;
+        if !matches!(
+            action,
+            MessageAction::PickReaction | MessageAction::Launch(..)
+        ) {
+            self.close_reactions(cx);
+        }
         match action {
             MessageAction::Reply => {
                 let quote = Quote {
@@ -73,11 +78,26 @@ impl AppShell {
                     .update(cx, |state, cx| state.focus(window, cx));
             }
             MessageAction::Thread => self.open_thread(message.id, window, cx),
-            MessageAction::PickReaction => self.reacting = Some(key.clone()),
+            MessageAction::PickReaction => self.open_reactions(key, cx),
             MessageAction::React(key) => self.matrix.send(Command::ToggleReaction {
                 id: message.id,
                 key,
             }),
+            MessageAction::Launch(emoji, slot) => {
+                let held = message
+                    .reactions
+                    .iter()
+                    .any(|reaction| reaction.own && reaction.key == emoji);
+                if held {
+                    self.close_reactions(cx);
+                } else {
+                    self.launch_reaction(key, emoji.clone(), slot, cx);
+                }
+                self.matrix.send(Command::ToggleReaction {
+                    id: message.id,
+                    key: emoji,
+                });
+            }
             MessageAction::Copy => {
                 cx.write_to_clipboard(ClipboardItem::new_string(message.body.to_string()));
                 self.show_toast("Copied", false, cx);
@@ -149,7 +169,7 @@ impl AppShell {
             self.close_verify(window, cx);
         } else if self.settings_open {
             self.close_settings(window, cx);
-        } else if self.close_popups(window, cx) || self.reacting.take().is_some() {
+        } else if self.close_popups(window, cx) || self.close_reactions(cx) {
             cx.notify();
         } else if self.search.is_some() {
             self.close_search(cx);
@@ -247,7 +267,7 @@ pub(super) fn is_actionable(message: &Message) -> bool {
     !message.notice
 }
 
-fn more_reactions(
+pub(super) fn more_reactions(
     shell: &WeakEntity<AppShell>,
     key: &SharedString,
 ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
@@ -331,62 +351,9 @@ pub(super) fn quote(quote: &Quote, color: Hsla) -> Div {
         .child(div().min_w_0().truncate().child(quote.excerpt.clone()))
 }
 
-pub(super) fn reactions(
-    key: &SharedString,
-    message: &Message,
-    palette: &Palette,
-    shell: &WeakEntity<AppShell>,
-) -> Div {
-    let Palette {
-        ink,
-        bubble,
-        selected,
-        text_muted,
-        ..
-    } = *palette;
-    h_flex()
-        .flex_wrap()
-        .gap(px(4.))
-        .pt_1()
-        .when(message.own, |this| this.justify_end())
-        .children(
-            message
-                .reactions
-                .iter()
-                .enumerate()
-                .map(|(index, reaction)| {
-                    h_flex()
-                        .id(("reaction", index))
-                        .gap_1()
-                        .h(px(26.))
-                        .pl(px(7.))
-                        .pr(px(9.))
-                        .rounded_full()
-                        .border(px(1.5))
-                        .bg(bubble)
-                        .text_size(px(12.5))
-                        .border_color(if reaction.own {
-                            ink
-                        } else {
-                            transparent_black()
-                        })
-                        .hover(|style| style.bg(selected))
-                        .on_click(act(shell, key, MessageAction::React(reaction.key.clone())))
-                        .child(div().max_w(px(140.)).truncate().child(reaction.key.clone()))
-                        .child(
-                            div()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(if reaction.own { ink } else { text_muted })
-                                .child(reaction.count.to_string()),
-                        )
-                }),
-        )
-}
-
 pub(super) fn action_bar(
     key: &SharedString,
     message: &Message,
-    reacting: bool,
     palette: &Palette,
     shell: &WeakEntity<AppShell>,
 ) -> AnyElement {
@@ -409,46 +376,6 @@ pub(super) fn action_bar(
         .shadow(vec![
             BoxShadow::new(px(0.), px(2.), black().opacity(0.12)).blur_radius(px(8.)),
         ]);
-
-    if reacting {
-        let hover = palette.hover;
-        let closing = shell.clone();
-        return bar
-            .occlude()
-            .on_mouse_down_out(move |_, _, cx| {
-                let _ = closing.update(cx, |this, cx| {
-                    this.reacting = None;
-                    cx.notify();
-                });
-            })
-            .children(QUICK_REACTIONS.iter().enumerate().map(|(index, emoji)| {
-                let choice = div()
-                    .id(("quick-reaction", index))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size(px(28.))
-                    .rounded_full()
-                    .text_size(px(16.))
-                    .hover(|style| style.bg(hover))
-                    .on_click(act(shell, key, MessageAction::React((*emoji).into())))
-                    .child(*emoji);
-                rise(("quick-reaction-in", index), index, choice)
-            }))
-            .child(
-                icon_button("more-reactions", IconName::Ellipsis, palette)
-                    .size(px(22.))
-                    .rounded_full()
-                    .tooltip(hint("More"))
-                    .on_click(more_reactions(shell, key)),
-            )
-            .with_animation(
-                "reactions-in",
-                Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()),
-                |this, delta| this.opacity(delta),
-            )
-            .into_any_element();
-    }
 
     bar.invisible()
         .group_hover(HOVER_GROUP, |style| style.visible())
