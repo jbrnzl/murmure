@@ -106,6 +106,11 @@ impl AppShell {
             return;
         }
         self.notified.insert(room_id.clone());
+        let body = if self.prefs.notification_text {
+            body
+        } else {
+            "New message".to_owned()
+        };
         // Tagged by conversation, so a newer message replaces the banner of the previous one.
         cx.show_system_notification(SystemNotification {
             tag: room_id,
@@ -134,7 +139,9 @@ impl AppShell {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        notify::set_badge(self.rooms.iter().filter(|room| is_unread(room)).count());
+        // A muted conversation counts for the badge only when it mentions the user.
+        let counted = |room: &&Room| is_unread(room) && (!room.muted || room.highlight);
+        notify::set_badge(self.rooms.iter().filter(counted).count());
 
         // A notification can come before its unread count: only a count that drops clears it.
         let unread = |rooms: &[Room], id: &SharedString| {

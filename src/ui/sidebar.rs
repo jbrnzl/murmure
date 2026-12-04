@@ -10,7 +10,7 @@ use gpui_kit::{
     SharedString, Stateful, Window, div, ease_out_quint, prelude::*, px,
 };
 
-use super::shell::{AppShell, NewConversation, RoomAction, ToggleSidebar};
+use super::shell::{AppShell, NewConversation, OpenSettings, RoomAction, ToggleSidebar};
 use super::widgets::{hint_for, icon_button, list_row, list_row_text, raised, shortcut};
 use crate::model::{Room, Space, Trust};
 use crate::theme::{HEADER_HEIGHT, Palette, SIDEBAR_DEFAULT_WIDTH};
@@ -206,6 +206,7 @@ impl AppShell {
         let shell = cx.weak_entity();
         let room_id = room.id.clone();
         let favourite = room.favourite;
+        let muted = room.muted;
         let unread = is_unread(room);
         element.context_menu(move |menu, _, _| {
             let item = |label: &'static str, icon: IconName, action: RoomAction| {
@@ -237,6 +238,11 @@ impl AppShell {
                     IconName::Star,
                     RoomAction::SetFavourite(true),
                 )
+            })
+            .item(if muted {
+                item("Unmute", IconName::Bell, RoomAction::SetMuted(false))
+            } else {
+                item("Mute", IconName::BellOff, RoomAction::SetMuted(true))
             })
             .item(item("Copy link", IconName::Link, RoomAction::CopyLink))
             .separator()
@@ -375,6 +381,7 @@ impl AppShell {
             .child(preview)
             .when(unread, |this| {
                 let count = room.unread.max(1);
+                let quiet = room.muted && !room.highlight;
                 this.child(
                     div()
                         .flex()
@@ -385,15 +392,28 @@ impl AppShell {
                         .h(px(18.))
                         .px(px(5.))
                         .rounded_full()
-                        .bg(palette.accent)
                         .text_size(px(11.))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(palette.on_accent)
+                        .map(|this| {
+                            if quiet {
+                                this.bg(palette.selected).text_color(palette.text_muted)
+                            } else {
+                                this.bg(palette.accent).text_color(palette.on_accent)
+                            }
+                        })
                         .child(if room.highlight {
                             format!("@ {count}")
                         } else {
                             count.to_string()
                         }),
+                )
+            })
+            .when(room.muted, |this| {
+                this.child(
+                    Icon::new(IconName::BellOff)
+                        .flex_shrink_0()
+                        .size(px(11.))
+                        .text_color(palette.text_faint),
                 )
             })
             .when(room.favourite, |this| {
@@ -481,15 +501,27 @@ impl AppShell {
                     ),
             )
             .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
-                let shell = shell.clone();
-                menu.label(user_id.clone()).separator().item(
-                    PopupMenuItem::new("Sign out…")
-                        .icon(IconName::LogOut)
-                        .danger()
-                        .on_click(move |_, window, cx| {
-                            let _ = shell.update(cx, |this, cx| this.confirm_sign_out(window, cx));
-                        }),
-                )
+                let (shell, settings) = (shell.clone(), shell.clone());
+                menu.label(user_id.clone())
+                    .separator()
+                    .item(
+                        PopupMenuItem::new("Settings…")
+                            .icon(IconName::Settings)
+                            .on_click(move |_, window, cx| {
+                                let _ = settings.update(cx, |this, cx| {
+                                    this.open_settings(&OpenSettings, window, cx)
+                                });
+                            }),
+                    )
+                    .item(
+                        PopupMenuItem::new("Sign out…")
+                            .icon(IconName::LogOut)
+                            .danger()
+                            .on_click(move |_, window, cx| {
+                                let _ =
+                                    shell.update(cx, |this, cx| this.confirm_sign_out(window, cx));
+                            }),
+                    )
             })
     }
 

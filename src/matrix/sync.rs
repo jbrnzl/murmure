@@ -4,6 +4,7 @@ use std::sync::Arc;
 use futures_util::{StreamExt as _, pin_mut};
 use gpui_kit::SharedString;
 use matrix_sdk::deserialized_responses::SyncOrStrippedState;
+use matrix_sdk::notification_settings::RoomNotificationMode;
 use matrix_sdk::ruma::events::SyncStateEvent;
 use matrix_sdk::ruma::events::room::MediaSource;
 use matrix_sdk::ruma::events::room::message::{
@@ -170,6 +171,7 @@ async fn room_summary(room: &SdkRoom) -> Room {
         encrypted: room.encryption_state().is_encrypted(),
         unread: room.num_unread_messages(),
         highlight: room.num_unread_mentions() > 0,
+        muted: room.cached_user_defined_notification_mode() == Some(RoomNotificationMode::Mute),
         avatar: room_avatar(room, direct),
         members: room.joined_members_count(),
         preview: preview.into(),

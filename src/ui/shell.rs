@@ -35,7 +35,13 @@ use crate::theme::{self, HEADER_HEIGHT, Palette, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_
 
 actions!(
     murmure,
-    [ToggleLayer, NewConversation, ToggleSidebar, ToggleInfo]
+    [
+        ToggleLayer,
+        NewConversation,
+        ToggleSidebar,
+        ToggleInfo,
+        OpenSettings
+    ]
 );
 
 const PREFS_SAVE_DELAY: Duration = Duration::from_millis(400);
@@ -43,6 +49,7 @@ const PREFS_SAVE_DELAY: Duration = Duration::from_millis(400);
 #[derive(Clone, Copy)]
 pub(super) enum RoomAction {
     SetFavourite(bool),
+    SetMuted(bool),
     CopyLink,
     Leave,
     MarkRead,
@@ -74,6 +81,7 @@ pub struct AppShell {
     pub(super) command: Entity<CommandState>,
     pub(super) layer_open: bool,
     pub(super) layer_actions: Vec<Vec<LayerAction>>,
+    pub(super) settings_open: bool,
     pub(super) info_open: bool,
     pub(super) members: Vec<Member>,
     pub(super) media: Media,
@@ -111,7 +119,8 @@ pub struct AppShell {
 
 impl AppShell {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        theme::sync(window, cx);
+        let prefs = Prefs::load();
+        theme::sync(prefs.appearance, window, cx);
 
         let homeserver = cx.new(|cx| {
             InputState::new(window, cx)
@@ -175,7 +184,9 @@ impl AppShell {
             }),
             cx.subscribe_in(&emoji, window, Self::emoji_picked),
             cx.observe(&scroller, |_, _, cx| cx.notify()),
-            cx.observe_window_appearance(window, |_, window, cx| theme::sync(window, cx)),
+            cx.observe_window_appearance(window, |this, window, cx| {
+                theme::sync(this.prefs.appearance, window, cx)
+            }),
             cx.subscribe(&composer, |this, _, event, cx| {
                 this.composer_typed(event, cx)
             }),
@@ -191,6 +202,7 @@ impl AppShell {
         Self::open_from_notifications(window, cx);
 
         let (matrix, mut events) = Matrix::start();
+        matrix.send(Command::ShareReceipts(prefs.read_receipts));
         let media = Media::new(matrix.clone());
         let pump = cx.spawn_in(window, async move |this, cx| {
             while let Some(event) = events.recv().await {
@@ -220,6 +232,7 @@ impl AppShell {
             command,
             layer_open: false,
             layer_actions: Vec::new(),
+            settings_open: false,
             info_open: false,
             members: Vec::new(),
             media,
@@ -244,7 +257,7 @@ impl AppShell {
             emoji_target: None,
             window: window.window_handle(),
             scroller,
-            prefs: Prefs::load(),
+            prefs,
             sidebar_toggled: false,
             prefs_save: None,
             toast: None,
@@ -263,6 +276,7 @@ impl AppShell {
                 self.login_error = error.map(Into::into);
                 self.account = None;
                 self.layer_open = false;
+                self.settings_open = false;
                 self.trust = Trust::default();
                 self.verify = None;
                 self.rooms.clear();
@@ -294,6 +308,13 @@ impl AppShell {
                     self.active_space = None;
                 }
                 self.unread_changed(&previous, window, cx);
+            }
+            Event::Muted { room_id, muted } => {
+                if let Some(room) = self.rooms.iter_mut().find(|room| room.id == room_id) {
+                    room.muted = muted;
+                }
+                let rooms = self.rooms.clone();
+                self.unread_changed(&rooms, window, cx);
             }
             Event::Timeline { room_id, rows } => {
                 if self.selected.as_ref() == Some(&room_id) {
@@ -456,6 +477,10 @@ impl AppShell {
             RoomAction::SetFavourite(favourite) => self.matrix.send(Command::SetFavourite {
                 room_id: room_id.clone(),
                 favourite,
+            }),
+            RoomAction::SetMuted(muted) => self.matrix.send(Command::SetMuted {
+                room_id: room_id.clone(),
+                muted,
             }),
             RoomAction::CopyLink => {
                 let mut link = format!("https://matrix.to/#/{room_id}");
@@ -706,6 +731,7 @@ impl Render for AppShell {
             .on_action(cx.listener(Self::new_conversation))
             .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(cx.listener(Self::toggle_info_action))
+            .on_action(cx.listener(Self::open_settings))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key != "escape" {
                     return;
@@ -714,6 +740,8 @@ impl Render for AppShell {
                     this.dismiss_viewer(window, cx);
                 } else if this.verify.is_some() {
                     this.close_verify(window, cx);
+                } else if this.settings_open {
+                    this.close_settings(window, cx);
                 }
             }))
             .bg(palette.wash)
@@ -748,6 +776,9 @@ impl Render for AppShell {
                 })
                 .when_some(self.toast.clone(), |this, toast| {
                     this.child(self.render_toast(&toast, &palette, cx))
+                })
+                .when(self.settings_open, |this| {
+                    this.child(self.render_settings(window, cx))
                 })
                 .when_some(self.verify.clone(), |this, state| {
                     this.child(self.render_verify(&state, cx))

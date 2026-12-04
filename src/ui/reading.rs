@@ -40,7 +40,10 @@ impl AppShell {
     }
 
     pub(super) fn composer_typed(&mut self, event: &InputEvent, cx: &mut Context<Self>) {
-        if matches!(event, InputEvent::Change) && self.selected.is_some() {
+        if matches!(event, InputEvent::Change)
+            && self.selected.is_some()
+            && self.prefs.typing_notices
+        {
             let typing = !self.composer.read(cx).value().trim().is_empty();
             self.matrix.send(Command::Typing(typing));
         }

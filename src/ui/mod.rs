@@ -10,6 +10,7 @@ mod media;
 mod message;
 mod notifications;
 mod reading;
+mod settings;
 mod shell;
 mod sidebar;
 mod staged;
@@ -19,4 +20,4 @@ mod viewer;
 mod widgets;
 
 pub use message::CancelCompose;
-pub use shell::{AppShell, NewConversation, ToggleInfo, ToggleLayer, ToggleSidebar};
+pub use shell::{AppShell, NewConversation, OpenSettings, ToggleInfo, ToggleLayer, ToggleSidebar};

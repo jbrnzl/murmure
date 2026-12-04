@@ -40,6 +40,7 @@ pub struct Room {
     pub encrypted: bool,
     pub unread: u64,
     pub highlight: bool,
+    pub muted: bool,
     pub avatar: Option<SharedString>,
     pub members: u64,
     pub preview: SharedString,

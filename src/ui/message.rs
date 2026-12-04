@@ -144,6 +144,8 @@ impl AppShell {
             self.dismiss_viewer(window, cx);
         } else if self.verify.is_some() {
             self.close_verify(window, cx);
+        } else if self.settings_open {
+            self.close_settings(window, cx);
         } else if self.close_popups(window, cx) || self.reacting.take().is_some() {
             cx.notify();
         } else if !matches!(self.compose, Compose::Message) {

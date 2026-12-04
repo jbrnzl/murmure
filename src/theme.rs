@@ -1,6 +1,8 @@
 use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode, ThemeToken};
 use gpui_kit::{App, Hsla, Pixels, Window, black, px, rgb, transparent_black, white};
 
+use crate::prefs::Appearance;
+
 pub const SIDEBAR_DEFAULT_WIDTH: f32 = 300.;
 pub const SIDEBAR_MIN_WIDTH: f32 = 272.;
 pub const SIDEBAR_MAX_WIDTH: f32 = 440.;
@@ -106,11 +108,17 @@ const fn wash_opacity(blurred: f32) -> f32 {
     }
 }
 
-pub fn sync(window: &mut Window, cx: &mut App) {
-    match std::env::var("MURMURE_APPEARANCE").as_deref() {
-        Ok("dark") => Theme::change(ThemeMode::Dark, Some(window), cx),
-        Ok("light") => Theme::change(ThemeMode::Light, Some(window), cx),
-        _ => Theme::sync_system_appearance(Some(window), cx),
+pub fn sync(appearance: Appearance, window: &mut Window, cx: &mut App) {
+    // The variable lets scripts open the app in a given mode whatever was chosen in it.
+    let appearance = match std::env::var("MURMURE_APPEARANCE").as_deref() {
+        Ok("dark") => Appearance::Dark,
+        Ok("light") => Appearance::Light,
+        _ => appearance,
+    };
+    match appearance {
+        Appearance::Dark => Theme::change(ThemeMode::Dark, Some(window), cx),
+        Appearance::Light => Theme::change(ThemeMode::Light, Some(window), cx),
+        Appearance::System => Theme::sync_system_appearance(Some(window), cx),
     }
 
     let palette = Palette::of(cx);

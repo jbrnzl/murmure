@@ -19,6 +19,7 @@ use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
 use gpui_kit::SharedString;
+use matrix_sdk::notification_settings::RoomNotificationMode;
 use matrix_sdk::room::edit::EditedContent;
 use matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType;
 use matrix_sdk::ruma::{RoomId, UserId};
@@ -68,6 +69,10 @@ pub enum Command {
         room_id: SharedString,
         favourite: bool,
     },
+    SetMuted {
+        room_id: SharedString,
+        muted: bool,
+    },
     LeaveRoom(SharedString),
     Recover(String),
     Verify,
@@ -86,6 +91,7 @@ pub enum Command {
         path: PathBuf,
     },
     Typing(bool),
+    ShareReceipts(bool),
 }
 
 pub enum Event {
@@ -127,6 +133,10 @@ pub enum Event {
         body: String,
     },
     Saved,
+    Muted {
+        room_id: SharedString,
+        muted: bool,
+    },
     Typing {
         room_id: SharedString,
         names: Vec<SharedString>,
@@ -186,6 +196,7 @@ async fn run(
     events: UnboundedSender<Event>,
 ) {
     let mut session = None;
+    let mut receipt = ReceiptType::Read;
 
     match initial_client().await {
         Ok(Some(client)) => session = start_session(client, &command_tx, &events).await,
@@ -229,7 +240,7 @@ async fn run(
             Command::CancelLogin => {}
             Command::OpenRoom(room_id) => {
                 if let Some(session) = &mut session
-                    && let Err(error) = open_room(session, room_id, &events).await
+                    && let Err(error) = open_room(session, room_id, receipt.clone(), &events).await
                 {
                     let _ = events.send(Event::Error(format!("{error:#}")));
                 }
@@ -348,6 +359,37 @@ async fn run(
                     });
                 }
             }
+            Command::SetMuted { room_id, muted } => {
+                if let Some(session) = &session {
+                    let (client, events) = (session.client.clone(), events.clone());
+                    tokio::spawn(async move {
+                        let done = async {
+                            let room = known_room(&client, &room_id)?;
+                            let settings = client.notification_settings().await;
+                            if muted {
+                                let mode = RoomNotificationMode::Mute;
+                                settings
+                                    .set_room_notification_mode(room.room_id(), mode)
+                                    .await?;
+                                room.update_cached_user_defined_notification_mode(mode);
+                            } else {
+                                settings
+                                    .delete_user_defined_room_rules(room.room_id())
+                                    .await?;
+                                room.clear_user_defined_notification_mode();
+                            }
+                            anyhow::Ok(())
+                        };
+                        // The room list does not report a change of notification mode.
+                        let _ = events.send(match done.await {
+                            Ok(()) => Event::Muted { room_id, muted },
+                            Err(error) => {
+                                Event::Error(format!("Could not change notifications: {error:#}"))
+                            }
+                        });
+                    });
+                }
+            }
             Command::LeaveRoom(room_id) => {
                 if let Some(session) = &mut session {
                     let _ = events.send(match leave_room(session, &room_id).await {
@@ -451,11 +493,11 @@ async fn run(
                         .timeline
                         .clone()
                         .filter(|timeline| timeline.room().room_id() == room.room_id());
-                    let events = events.clone();
+                    let (events, receipt) = (events.clone(), receipt.clone());
                     tokio::spawn(async move {
                         // The open conversation is marked as it is read: a failure needs no toast.
                         let quiet = open.is_some();
-                        if let Err(error) = notifications::mark_read(room, open).await
+                        if let Err(error) = notifications::mark_read(room, open, receipt).await
                             && !quiet
                         {
                             let _ = events
@@ -480,6 +522,13 @@ async fn run(
                 {
                     let _ = session.typing.send((timeline.room().clone(), typing));
                 }
+            }
+            Command::ShareReceipts(shared) => {
+                receipt = if shared {
+                    ReceiptType::Read
+                } else {
+                    ReceiptType::ReadPrivate
+                };
             }
         }
     }
@@ -590,6 +639,7 @@ async fn try_start_session(
 async fn open_room(
     session: &mut Session,
     room_id: SharedString,
+    receipt: ReceiptType,
     events: &UnboundedSender<Event>,
 ) -> Result<()> {
     if let Some(task) = session.timeline_task.take() {
@@ -614,7 +664,7 @@ async fn open_room(
     }));
 
     tokio::spawn(async move {
-        let _ = timeline.mark_as_read(ReceiptType::Read).await;
+        let _ = timeline.mark_as_read(receipt).await;
     });
     Ok(())
 }

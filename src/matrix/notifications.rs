@@ -166,12 +166,16 @@ fn summary(event: &AnySyncTimelineEvent) -> Option<String> {
     Some(text.to_owned())
 }
 
-pub async fn mark_read(room: SdkRoom, open: Option<Arc<Timeline>>) -> Result<()> {
+pub async fn mark_read(
+    room: SdkRoom,
+    open: Option<Arc<Timeline>>,
+    receipt: ReceiptType,
+) -> Result<()> {
     let timeline = match open {
         Some(timeline) => timeline,
         None => Arc::new(room.timeline().await?),
     };
-    timeline.mark_as_read(ReceiptType::Read).await?;
+    timeline.mark_as_read(receipt).await?;
     room.set_unread_flag(false).await?;
     Ok(())
 }

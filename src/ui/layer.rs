@@ -9,7 +9,7 @@ use gpui_kit::{
 };
 
 use super::media::Media;
-use super::shell::{AppShell, NewConversation, ToggleLayer};
+use super::shell::{AppShell, NewConversation, OpenSettings, ToggleLayer};
 use crate::matrix::Command;
 use crate::model::Trust;
 use crate::theme::Palette;
@@ -20,7 +20,9 @@ pub(super) enum LayerAction {
     StartChat(String),
     ToggleInfo,
     SetFavourite(bool),
+    SetMuted(bool),
     Verify,
+    Settings,
     SignOut,
     OpenInvitation(SharedString),
 }
@@ -149,12 +151,16 @@ impl AppShell {
 
     pub(super) fn close_layer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.layer_open = false;
+        self.focus_conversation(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn focus_conversation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.room().is_some() {
             self.composer.focus_handle(cx).focus(window, cx);
         } else {
             self.focus_handle.focus(window, cx);
         }
-        cx.notify();
     }
 
     fn run_layer_action(&mut self, index: IndexPath, window: &mut Window, cx: &mut Context<Self>) {
@@ -176,8 +182,17 @@ impl AppShell {
                         .send(Command::SetFavourite { room_id, favourite });
                 }
             }
+            LayerAction::SetMuted(muted) => {
+                if let Some(room_id) = self.selected.clone() {
+                    self.matrix.send(Command::SetMuted { room_id, muted });
+                }
+            }
             LayerAction::Verify => {
                 self.open_verify(window, cx);
+                return;
+            }
+            LayerAction::Settings => {
+                self.open_settings(&OpenSettings, window, cx);
                 return;
             }
             LayerAction::SignOut => {
@@ -237,6 +252,7 @@ impl AppShell {
                 "Show room info"
             };
             let favourite = self.room().map(|room| room.favourite);
+            let muted = self.room().map(|room| room.muted);
             let commands: Vec<_> = [
                 self.room().is_some().then(|| {
                     LayerRow::command(info, IconName::PanelRight, LayerAction::ToggleInfo)
@@ -256,6 +272,13 @@ impl AppShell {
                         )
                     }
                 }),
+                muted.map(|muted| {
+                    if muted {
+                        LayerRow::command("Unmute", IconName::Bell, LayerAction::SetMuted(false))
+                    } else {
+                        LayerRow::command("Mute", IconName::BellOff, LayerAction::SetMuted(true))
+                    }
+                }),
                 (self.trust == Trust::Unverified).then(|| {
                     LayerRow::command(
                         "Verify this session",
@@ -263,6 +286,11 @@ impl AppShell {
                         LayerAction::Verify,
                     )
                 }),
+                Some(LayerRow::command(
+                    "Settings",
+                    IconName::Settings,
+                    LayerAction::Settings,
+                )),
                 Some(LayerRow::command(
                     "Sign out",
                     IconName::LogOut,
