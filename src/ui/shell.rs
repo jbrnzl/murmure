@@ -1,6 +1,7 @@
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::component::button::ButtonVariant;
 use gpui_kit::component::command::CommandState;
@@ -8,9 +9,9 @@ use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::component::message_scroller::MessageScrollerState;
 use gpui_kit::component::{InteractiveElementExt as _, WindowExt as _};
 use gpui_kit::{
-    AnyWindowHandle, ClipboardItem, Context, Div, DragMoveEvent, Entity, FocusHandle, KeyDownEvent,
-    ListOffset, MouseButton, MouseMoveEvent, PathPromptOptions, Pixels, SharedString, Stateful,
-    Subscription, Task, Window, WindowControlArea, actions, div, prelude::*, px,
+    AnyWindowHandle, Bounds, ClipboardItem, Context, Div, DragMoveEvent, Entity, FocusHandle,
+    KeyDownEvent, ListOffset, MouseButton, MouseMoveEvent, PathPromptOptions, Pixels, SharedString,
+    Stateful, Subscription, Task, Window, WindowControlArea, actions, div, prelude::*, px,
 };
 
 use super::composer::{Draft, EmojiTarget, Suggest};
@@ -28,7 +29,6 @@ use super::thread::ThreadView;
 use super::toast::Toast;
 use super::verify::VerifyUi;
 use super::viewer::Viewer;
-use super::widgets::tint;
 
 use crate::flavor;
 use crate::matrix::{Command, Event, Matrix};
@@ -76,6 +76,11 @@ pub struct AppShell {
     pub(super) spaces: Vec<Space>,
     pub(super) active_space: Option<SharedString>,
     pub(super) filter: Filter,
+    pub(super) filter_slots: Rc<RefCell<Vec<Bounds<Pixels>>>>,
+    pub(super) list_turn: usize,
+    pub(super) header_hover: Option<usize>,
+    pub(super) entered: Instant,
+    pub(super) landed: Option<(Instant, usize)>,
     pub(super) selected: Option<SharedString>,
     pub(super) thread: Option<ThreadView>,
     pub(super) search: Option<Search>,
@@ -234,6 +239,11 @@ impl AppShell {
             spaces: Vec::new(),
             active_space: None,
             filter: Filter::default(),
+            filter_slots: Rc::default(),
+            list_turn: 0,
+            header_hover: None,
+            entered: Instant::now(),
+            landed: None,
             selected: None,
             thread: None,
             search: None,
@@ -420,8 +430,11 @@ impl AppShell {
     }
 
     pub(super) fn select_space(&mut self, space: Option<SharedString>, cx: &mut Context<Self>) {
-        self.active_space = space;
-        cx.notify();
+        if self.active_space != space {
+            self.active_space = space;
+            self.list_turn += 1;
+            cx.notify();
+        }
     }
 
     pub(super) fn sign_in(&mut self, _: &mut Window, cx: &mut Context<Self>) {
@@ -642,6 +655,7 @@ impl AppShell {
 
         if !self.timeline_loaded {
             self.timeline_loaded = true;
+            self.entered = Instant::now();
             let count = new.len();
             self.scroller.update(cx, |state, cx| {
                 state.reset(count, cx);
@@ -665,6 +679,9 @@ impl AppShell {
         let inserted = new.len() - prefix - suffix;
         let old_head = old.len() - suffix;
         let new_head = new.len() - suffix;
+        if removed == 0 && inserted > 0 && prefix == old.len() {
+            self.landed = Some((Instant::now(), prefix));
+        }
         let loaded_older = suffix > 0
             && new_head > old_head
             && old[..old_head]
@@ -767,7 +784,6 @@ impl AppShell {
 impl Render for AppShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = Palette::of(cx);
-        let space_tint = self.space().map(|space| tint(&space.name));
         let root = div()
             .relative()
             .flex()
@@ -807,9 +823,6 @@ impl Render for AppShell {
                         this.resize_sidebar(event.event.position.x.into(), cx);
                     }),
                 )
-                .when_some(space_tint, |this, tint| {
-                    this.child(div().absolute().inset_0().bg(tint.opacity(0.16)))
-                })
                 .when(!self.prefs.sidebar_hidden, |this| {
                     this.child(self.render_sidebar(window, cx))
                 })

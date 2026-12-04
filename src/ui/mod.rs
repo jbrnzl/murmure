@@ -8,6 +8,7 @@ mod layer;
 mod login;
 mod media;
 mod message;
+mod motion;
 mod notifications;
 mod panel;
 mod reading;

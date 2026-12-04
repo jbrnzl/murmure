@@ -7,15 +7,26 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, InteractiveElementExt as _, h_flex, v_flex};
 use gpui_kit::{
     Anchor, Animation, AnimationExt as _, AnyElement, Context, Div, ElementId, Empty, FontWeight,
-    SharedString, Stateful, Window, div, ease_out_quint, prelude::*, px,
+    Pixels, SharedString, SpringAnimation, Stateful, Window, div, ease_out_quint, prelude::*, px,
 };
 
+use super::motion::{BOUNCE, SNAP, rise, roll};
 use super::shell::{AppShell, NewConversation, OpenSettings, RoomAction, ToggleSidebar};
-use super::widgets::{hint_for, icon_button, list_row, list_row_text, raised, shortcut};
+use super::widgets::{
+    ROW_HEIGHT, ROW_RADIUS, hint_for, icon_button, list_row, list_row_text, shortcut, soft_shadow,
+};
 use crate::model::{Room, Space, Trust};
 use crate::theme::{HEADER_HEIGHT, Palette, SIDEBAR_DEFAULT_WIDTH};
 
 pub(super) struct ResizeSidebar;
+
+const EDGE: Pixels = px(12.);
+const FILTER_HEIGHT: Pixels = px(30.);
+const FILTER_TOP: Pixels = px(12.);
+const DOCK_PAD: Pixels = px(5.);
+const DOCK_BUTTON: Pixels = px(44.);
+const DOCK_GAP: Pixels = px(2.);
+const DOCK_BOTTOM: Pixels = px(16.);
 
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(super) enum Filter {
@@ -55,36 +66,65 @@ fn is_unread(room: &Room) -> bool {
 impl AppShell {
     pub(super) fn render_sidebar(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let palette = Palette::of(cx);
         let width = px(self.prefs.sidebar_width);
         let filter = self.filter;
-        let invitations: Vec<_> = self
-            .invites
-            .list
-            .iter()
-            .filter(|invitation| filter.shows(invitation.direct, true))
-            .map(|invitation| self.render_invitation_row(invitation, &palette, cx))
-            .collect();
-        let rooms: Vec<_> = self
-            .rooms
-            .iter()
-            .filter(|room| {
-                // The open conversation stays listed once it is read.
-                let unread = is_unread(room) || self.selected.as_ref() == Some(&room.id);
-                self.in_space(room) && filter.shows(room.direct, unread)
-            })
-            .map(|room| self.render_room(room, &palette, cx))
-            .collect();
-        let empty = (invitations.is_empty() && rooms.is_empty()).then(|| match filter {
+        let turn = self.list_turn;
+        let mut rows: Vec<AnyElement> = Vec::new();
+        let mut chosen = None;
+        for invitation in &self.invites.list {
+            if !filter.shows(invitation.direct, true) {
+                continue;
+            }
+            if self.selected.as_ref() == Some(&invitation.id) {
+                chosen = Some(rows.len());
+            }
+            let id = SharedString::from(format!("in-{turn}-{}", invitation.id));
+            let row = self.render_invitation_row(invitation, &palette, cx);
+            rows.push(rise(id, rows.len(), row).into_any_element());
+        }
+        for room in &self.rooms {
+            let selected = self.selected.as_ref() == Some(&room.id);
+            // The open conversation stays listed once it is read.
+            if !self.in_space(room) || !filter.shows(room.direct, is_unread(room) || selected) {
+                continue;
+            }
+            if selected {
+                chosen = Some(rows.len());
+            }
+            let id = SharedString::from(format!("in-{turn}-{}", room.id));
+            let row = self.render_room(room, &palette, cx);
+            rows.push(rise(id, rows.len(), row).into_any_element());
+        }
+        let empty = rows.is_empty().then(|| match filter {
             Filter::Unread => "Nothing unread.",
             _ if self.space().is_some() => "No conversation in this space.",
             _ => "No conversation yet.",
         });
+        let highlight = chosen.map(|index| {
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .h(ROW_HEIGHT)
+                .rounded(ROW_RADIUS)
+                .bg(palette.raised)
+                .border_1()
+                .border_color(palette.raised_border)
+                .shadow(soft_shadow())
+                .with_spring(
+                    "row-highlight",
+                    SpringAnimation::new(SNAP).to(ROW_HEIGHT * index as f32),
+                    |this, top| this.top(top),
+                )
+        });
+        let docked = !self.spaces.is_empty();
 
         let sidebar = v_flex()
+            .relative()
             .w(width)
             .h_full()
             .flex_shrink_0()
@@ -93,27 +133,31 @@ impl AppShell {
                     .flex_shrink_0()
                     .h(HEADER_HEIGHT),
             )
+            .child(self.render_title(&palette, window, cx))
             .child(self.render_search(&palette, cx))
-            .child(self.render_filters(&palette, cx))
+            .child(self.render_filters(&palette, window, cx))
             .child(
                 v_flex()
                     .id("room-list")
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .px_2()
-                    .pb_2()
-                    .gap_0p5()
+                    .px(EDGE)
+                    .pb(if docked {
+                        DOCK_BOTTOM * 2. + DOCK_BUTTON + DOCK_PAD * 2.
+                    } else {
+                        EDGE
+                    })
                     .when(self.trust == Trust::Unverified, |this| {
                         this.child(
                             h_flex()
                                 .id("verify-session")
                                 .flex_shrink_0()
                                 .gap_2()
-                                .h(px(36.))
-                                .px_2p5()
+                                .h(px(38.))
+                                .px_3()
                                 .mb_1()
-                                .rounded(px(12.))
+                                .rounded_full()
                                 .bg(palette.control)
                                 .hover(|style| style.bg(palette.selected))
                                 .on_click(
@@ -128,19 +172,35 @@ impl AppShell {
                         )
                     })
                     .children(self.render_notifications_hint(&palette, cx))
-                    .children(invitations)
-                    .children(rooms)
+                    .child(
+                        v_flex()
+                            .relative()
+                            .flex_shrink_0()
+                            .children(highlight)
+                            .children(rows),
+                    )
                     .when_some(empty, |this, empty| {
                         this.child(
                             div()
-                                .px_2()
+                                .px_2p5()
                                 .pt_3()
                                 .text_color(palette.text_faint)
                                 .child(empty),
                         )
                     }),
             )
-            .child(self.render_footer(&palette, cx));
+            .when(docked, |this| {
+                this.child(
+                    h_flex()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom(DOCK_BOTTOM)
+                        .px(EDGE)
+                        .justify_center()
+                        .child(self.render_dock(&palette, cx)),
+                )
+            });
 
         if !self.sidebar_toggled {
             return sidebar.into_any_element();
@@ -250,48 +310,85 @@ impl AppShell {
         })
     }
 
+    fn render_title(
+        &self,
+        palette: &Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let Palette {
+            raised,
+            raised_border,
+            selected,
+            ..
+        } = *palette;
+        let name = self
+            .space()
+            .map_or("Home".into(), |space| space.name.clone());
+        h_flex()
+            .flex_shrink_0()
+            .gap_2()
+            .h(px(40.))
+            .pl(px(22.))
+            .pr(px(14.))
+            .child(
+                roll("space-title", name, px(36.), window, cx)
+                    .flex_1()
+                    .text_size(px(27.))
+                    .font_weight(FontWeight::BOLD),
+            )
+            .child(self.render_account(cx))
+            .child(
+                div()
+                    .id("new-chat")
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .justify_center()
+                    .size(px(34.))
+                    .rounded_full()
+                    .bg(raised)
+                    .border_1()
+                    .border_color(raised_border)
+                    .shadow(soft_shadow())
+                    .active(|style| style.bg(selected))
+                    .tooltip(hint_for("New conversation", NewConversation))
+                    .on_click(cx.listener(|this, _, window, cx| this.open_layer("@", window, cx)))
+                    .child(Icon::new(IconName::Pencil).size(px(15.))),
+            )
+    }
+
     fn render_search(&self, palette: &Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let Palette {
             control, selected, ..
         } = *palette;
-        h_flex()
-            .flex_shrink_0()
-            .gap_1p5()
-            .px_2()
-            .child(
-                h_flex()
-                    .id("search")
-                    .flex_1()
-                    .h(px(32.))
-                    .px_2p5()
-                    .gap_2()
-                    .rounded(px(10.))
-                    .bg(control)
-                    .hover(|style| style.bg(selected))
-                    .text_color(palette.text_muted)
-                    .on_click(cx.listener(|this, _, window, cx| this.open_layer("", window, cx)))
-                    .child(Icon::new(IconName::Search).size_3p5())
-                    .child(div().flex_1().text_size(px(13.5)).child("Search"))
-                    .child(
-                        div()
-                            .text_size(px(11.5))
-                            .text_color(palette.text_faint)
-                            .child(shortcut("K")),
-                    ),
-            )
-            .child(
-                icon_button("new-chat", IconName::SquarePen, palette)
-                    .size(px(32.))
-                    .rounded(px(10.))
-                    .bg(control)
-                    .tooltip(hint_for("New conversation", NewConversation))
-                    .on_click(cx.listener(|this, _, window, cx| this.open_layer("@", window, cx))),
-            )
+        div().flex_shrink_0().px(EDGE).pt(px(14.)).child(
+            h_flex()
+                .id("search")
+                .h(px(36.))
+                .px(px(13.))
+                .gap_2()
+                .rounded_full()
+                .bg(control)
+                .hover(|style| style.bg(selected))
+                .text_color(palette.text_muted)
+                .on_click(cx.listener(|this, _, window, cx| this.open_layer("", window, cx)))
+                .child(Icon::new(IconName::Search).size_3p5())
+                .child(div().flex_1().text_size(px(14.)).child("Search"))
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(palette.text_faint)
+                        .child(shortcut("K")),
+                ),
+        )
     }
 
     fn render_filters(
         &self,
         palette: &Palette,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let Palette {
@@ -303,42 +400,90 @@ impl AppShell {
                 .iter()
                 .filter(|room| self.in_space(room) && is_unread(room))
                 .count();
+        let current = Filter::EVERY
+            .iter()
+            .position(|filter| *filter == self.filter)
+            .unwrap_or_default();
+        // The thumb is the first child, so the pills start at the second slot.
+        let place = {
+            let slots = self.filter_slots.borrow();
+            slots
+                .get(current + 1)
+                .zip(slots.get(1))
+                .map(|(slot, first)| (EDGE + slot.left() - first.left(), slot.size.width))
+        };
+        let thumb = div().absolute().top(FILTER_TOP).h(FILTER_HEIGHT);
+        // Mounted once the pills are measured, as a spring starts at its first target.
+        let thumb = match place {
+            Some((left, wide)) => thumb
+                .rounded_full()
+                .bg(palette.ink)
+                .with_spring(
+                    "filter-thumb",
+                    SpringAnimation::new(SNAP).to(left),
+                    |this, left| this.left(left),
+                )
+                .with_spring(
+                    "filter-thumb-width",
+                    SpringAnimation::new(SNAP).to(wide),
+                    |this, wide| this.map_element(|this| this.w(wide)),
+                )
+                .into_any_element(),
+            None => thumb.into_any_element(),
+        };
+        let mut count = (unread > 0).then(|| {
+            roll("unread-count", unread.to_string(), px(18.), window, cx)
+                .font_weight(FontWeight::SEMIBOLD)
+        });
+        let slots = self.filter_slots.clone();
         h_flex()
+            .relative()
             .flex_shrink_0()
-            .gap(px(5.))
-            .px_2()
-            .pt_2()
-            .pb_1p5()
+            .gap(px(6.))
+            .px(EDGE)
+            .pt(FILTER_TOP)
+            .pb_2()
+            .on_children_prepainted(move |bounds, window, _| {
+                if *slots.borrow() != bounds {
+                    *slots.borrow_mut() = bounds;
+                    window.request_animation_frame();
+                }
+            })
+            .child(thumb)
             .children(Filter::EVERY.into_iter().map(|filter| {
                 let active = self.filter == filter;
                 h_flex()
                     .id(filter.label())
                     .flex_shrink_0()
                     .gap(px(5.))
-                    .h(px(26.))
-                    .px(px(11.))
+                    .h(FILTER_HEIGHT)
+                    .px_3()
                     .rounded_full()
-                    .text_size(px(12.5))
+                    .text_size(px(13.))
                     .font_weight(FontWeight::MEDIUM)
                     .map(|this| {
-                        if active {
-                            this.bg(palette.ink).text_color(palette.on_ink)
+                        if !active {
+                            this.bg(control)
+                                .text_color(palette.text_muted)
+                                .hover(|style| style.bg(selected))
+                        } else if place.is_some() {
+                            this.text_color(palette.on_ink)
                         } else {
-                            this.bg(control).hover(|style| style.bg(selected))
+                            this.bg(palette.ink).text_color(palette.on_ink)
                         }
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.filter = filter;
-                        cx.notify();
+                        if this.filter != filter {
+                            this.filter = filter;
+                            this.list_turn += 1;
+                            cx.notify();
+                        }
                     }))
                     .child(filter.label())
-                    .when(filter == Filter::Unread && unread > 0, |this| {
-                        this.child(
-                            div()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .when(!active, |this| this.text_color(palette.accent))
-                                .child(unread.to_string()),
-                        )
+                    .when(filter == Filter::Unread, |this| {
+                        this.children(count.take().map(|count| {
+                            count.when(!active, |this| this.text_color(palette.accent))
+                        }))
                     })
             }))
     }
@@ -429,42 +574,19 @@ impl AppShell {
             .on_click(cx.listener(move |this, _, _, cx| this.select_room(room_id.clone(), cx)))
             .child(
                 self.media
-                    .avatar(room.avatar.as_ref(), &room.name, px(36.), room.direct),
+                    .avatar(room.avatar.as_ref(), &room.name, px(42.), room.direct),
             )
             .child(list_row_text(
                 room.name.clone(),
                 room.time.clone(),
-                unread || selected,
+                unread,
                 detail,
                 palette,
             ));
         self.room_menu(row, room, cx)
     }
 
-    fn render_footer(&self, palette: &Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        h_flex()
-            .flex_shrink_0()
-            .gap_1p5()
-            .px_2()
-            .pt_1()
-            .pb_2p5()
-            .child(self.render_account(palette, cx))
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .justify_end()
-                    .when(!self.spaces.is_empty(), |this| {
-                        this.child(self.render_spaces(palette, cx))
-                    }),
-            )
-    }
-
-    fn render_account(
-        &self,
-        palette: &Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    fn render_account(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (name, user_id) = self
             .account
             .as_ref()
@@ -478,31 +600,14 @@ impl AppShell {
 
         Button::new("account")
             .ghost()
-            .rounded(px(16.))
-            .h(px(32.))
-            .pl(px(5.))
-            .pr_2p5()
-            .bg(palette.hover)
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(self.media.avatar(picture, &name, px(22.), true))
-                    .child(
-                        div()
-                            .max_w(px(120.))
-                            .truncate()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(name),
-                    )
-                    .child(
-                        Icon::new(IconName::ChevronsUpDown)
-                            .size_3()
-                            .text_color(palette.text_faint),
-                    ),
-            )
-            .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
+            .rounded_full()
+            .size(px(34.))
+            .p_0()
+            .child(self.media.avatar(picture, &name, px(28.), true))
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
                 let (shell, settings) = (shell.clone(), shell.clone());
-                menu.label(user_id.clone())
+                menu.label(name.clone())
+                    .label(user_id.clone())
                     .separator()
                     .item(
                         PopupMenuItem::new("Settings…")
@@ -525,7 +630,24 @@ impl AppShell {
             })
     }
 
-    fn render_spaces(&self, palette: &Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn render_dock(&self, palette: &Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let current = self
+            .active_space
+            .as_ref()
+            .and_then(|active| self.spaces.iter().position(|space| &space.id == active))
+            .map_or(0, |index| index + 1);
+        let puck = div()
+            .absolute()
+            .top(DOCK_PAD)
+            .size(DOCK_BUTTON)
+            .rounded_full()
+            .bg(palette.ink)
+            .with_spring(
+                "dock-puck",
+                SpringAnimation::new(BOUNCE)
+                    .to(DOCK_PAD + (DOCK_BUTTON + DOCK_GAP) * current as f32),
+                |this, left| this.left(left),
+            );
         let spaces: Vec<_> = self
             .spaces
             .iter()
@@ -533,13 +655,18 @@ impl AppShell {
             .collect();
         h_flex()
             .id("spaces")
+            .relative()
+            .occlude()
             .max_w_full()
             .overflow_x_scroll()
-            .gap_0p5()
-            .h(px(32.))
-            .px(px(3.))
+            .gap(DOCK_GAP)
+            .p(DOCK_PAD)
             .rounded_full()
-            .bg(palette.hover)
+            .bg(palette.raised)
+            .border_1()
+            .border_color(palette.raised_border)
+            .shadow(soft_shadow())
+            .child(puck)
             .child(self.space_button(None, palette, cx))
             .children(spaces)
     }
@@ -556,27 +683,30 @@ impl AppShell {
             space.map_or("All conversations".into(), |space| space.name.clone());
         let button = div()
             .id(ElementId::from(id.clone().unwrap_or("all-spaces".into())))
+            .relative()
             .flex()
             .flex_shrink_0()
             .items_center()
             .justify_center()
-            .size(px(26.))
-            .rounded_full();
-        let button = raised(button, active, palette)
+            .size(DOCK_BUTTON)
+            .rounded_full()
             .when(!active, |this| {
-                this.opacity(0.55).hover(|style| style.opacity(1.))
+                this.opacity(0.5).hover(|style| style.opacity(1.))
             })
             .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
             .on_click(cx.listener(move |this, _, _, cx| this.select_space(id.clone(), cx)));
 
         match space {
-            Some(space) => {
-                button.child(
-                    self.media
-                        .avatar(space.avatar.as_ref(), &space.name, px(20.), true),
-                )
-            }
-            None => button.child(Icon::new(IconName::House).size_3p5()),
+            Some(space) => button.child(
+                self.media
+                    .avatar(space.avatar.as_ref(), &space.name, px(30.), true)
+                    .when(active, |this| this.text_color(palette.on_ink)),
+            ),
+            None => button.child(
+                Icon::new(IconName::House)
+                    .size(px(19.))
+                    .text_color(if active { palette.on_ink } else { palette.text }),
+            ),
         }
     }
 }

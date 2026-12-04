@@ -2,9 +2,8 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
-    Action, AnyView, App, BoxShadow, Div, ElementId, FontWeight, Hsla, MouseButton, Pixels,
-    SharedString, Stateful, Window, black, div, hsla, linear_color_stop, linear_gradient,
-    prelude::*, px, transparent_black, white,
+    Action, AnyView, App, BoxShadow, Div, ElementId, FontWeight, MouseButton, Pixels, SharedString,
+    Stateful, Window, black, div, hsla, prelude::*, px, transparent_black,
 };
 
 use crate::theme::Palette;
@@ -60,27 +59,42 @@ pub fn raised(this: Stateful<Div>, on: bool, palette: &Palette) -> Stateful<Div>
     if on {
         this.bg(palette.raised)
             .border_color(palette.raised_border)
-            .shadow(vec![
-                BoxShadow::new(px(0.), px(1.), black().opacity(0.1)).blur_radius(px(3.)),
-            ])
+            .shadow(soft_shadow())
     } else {
         this.border_color(transparent_black())
     }
 }
 
+pub const ROW_HEIGHT: Pixels = px(62.);
+pub const ROW_RADIUS: Pixels = px(18.);
+
+pub fn soft_shadow() -> Vec<BoxShadow> {
+    vec![
+        BoxShadow::new(px(0.), px(1.), black().opacity(0.06)).blur_radius(px(2.)),
+        BoxShadow::new(px(0.), px(6.), black().opacity(0.06)).blur_radius(px(18.)),
+    ]
+}
+
 pub fn list_row(id: impl Into<ElementId>, selected: bool, palette: &Palette) -> Stateful<Div> {
-    let hover = palette.hover;
-    let row = div()
+    let Palette {
+        hover,
+        selected: pressed,
+        ..
+    } = *palette;
+    div()
         .id(id)
         .flex()
         .flex_shrink_0()
         .items_center()
-        .gap_2p5()
-        .h(px(56.))
-        .pl_2()
-        .pr_2p5()
-        .rounded(px(12.));
-    raised(row, selected, palette).when(!selected, |this| this.hover(|style| style.bg(hover)))
+        .gap_3()
+        .h(ROW_HEIGHT)
+        .pl(px(10.))
+        .pr_3()
+        .rounded(ROW_RADIUS)
+        .when(!selected, |this| {
+            this.hover(|style| style.bg(hover))
+                .active(|style| style.bg(pressed))
+        })
 }
 
 pub fn list_row_text(
@@ -91,7 +105,7 @@ pub fn list_row_text(
     palette: &Palette,
 ) -> Div {
     let weight = if strong {
-        FontWeight::SEMIBOLD
+        FontWeight::BOLD
     } else {
         FontWeight::MEDIUM
     };
@@ -100,7 +114,7 @@ pub fn list_row_text(
         .flex_col()
         .flex_1()
         .min_w_0()
-        .gap(px(1.))
+        .gap(px(2.))
         .child(
             div()
                 .flex()
@@ -111,15 +125,15 @@ pub fn list_row_text(
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(13.5))
-                        .line_height(px(18.))
+                        .text_size(px(14.5))
+                        .line_height(px(19.))
                         .font_weight(weight)
                         .child(name),
                 )
                 .child(
                     div()
                         .flex_shrink_0()
-                        .text_size(px(11.5))
+                        .text_size(px(11.))
                         .text_color(palette.text_faint)
                         .child(time),
                 ),
@@ -129,9 +143,9 @@ pub fn list_row_text(
                 .flex()
                 .items_center()
                 .gap_1p5()
-                .h(px(17.))
-                .text_size(px(12.5))
-                .line_height(px(17.)),
+                .h(px(18.))
+                .text_size(px(13.))
+                .line_height(px(18.)),
         )
 }
 
@@ -150,30 +164,18 @@ pub fn tag(label: &'static str, palette: &Palette) -> Div {
         .child(label)
 }
 
-fn hue(name: &str) -> u32 {
-    name.bytes().fold(0u32, |acc, byte| {
-        acc.wrapping_mul(31).wrapping_add(byte as u32)
-    }) % 360
-}
-
-pub fn tint(name: &str) -> Hsla {
-    hsla(hue(name) as f32 / 360., 0.62, 0.64, 1.)
-}
-
 pub fn avatar_radius(size: Pixels, round: bool) -> Pixels {
     if round { size } else { size * 0.3 }
 }
 
 pub fn avatar(name: &str, size: Pixels, round: bool) -> Div {
-    let hue = hue(name);
-    let from = tint(name);
-    let to = hsla(((hue + 40) % 360) as f32 / 360., 0.58, 0.48, 1.);
     let initial = name
         .chars()
         .find(|c| c.is_alphanumeric())
         .map(|c| c.to_uppercase().to_string())
         .unwrap_or_default();
 
+    // A mid grey reads on both themes, so the monogram needs no palette.
     div()
         .flex()
         .flex_shrink_0()
@@ -181,13 +183,9 @@ pub fn avatar(name: &str, size: Pixels, round: bool) -> Div {
         .justify_center()
         .size(size)
         .rounded(avatar_radius(size, round))
-        .bg(linear_gradient(
-            160.,
-            linear_color_stop(from, 0.),
-            linear_color_stop(to, 1.),
-        ))
-        .text_color(white())
-        .text_size(size * 0.46)
+        .bg(hsla(0., 0., 0.5, 0.16))
+        .text_color(hsla(0., 0., 0.5, 1.))
+        .text_size(size * 0.42)
         .font_weight(FontWeight::SEMIBOLD)
         .child(initial)
 }

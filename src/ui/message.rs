@@ -13,6 +13,7 @@ use gpui_kit::{
 };
 
 use super::composer::EmojiTarget;
+use super::motion::rise;
 use super::shell::AppShell;
 use super::widgets::{hint, icon_button};
 use crate::matrix::{Command, MessageId, Outgoing, is_user_link};
@@ -337,15 +338,15 @@ pub(super) fn reactions(
     shell: &WeakEntity<AppShell>,
 ) -> Div {
     let Palette {
-        accent,
-        control,
+        ink,
+        bubble,
         selected,
         text_muted,
         ..
     } = *palette;
     h_flex()
         .flex_wrap()
-        .gap(px(5.))
+        .gap(px(4.))
         .pt_1()
         .when(message.own, |this| this.justify_end())
         .children(
@@ -357,28 +358,25 @@ pub(super) fn reactions(
                     h_flex()
                         .id(("reaction", index))
                         .gap_1()
-                        .h(px(24.))
-                        .px(px(9.))
+                        .h(px(26.))
+                        .pl(px(7.))
+                        .pr(px(9.))
                         .rounded_full()
-                        .border_1()
+                        .border(px(1.5))
+                        .bg(bubble)
                         .text_size(px(12.5))
-                        .map(|this| {
-                            if reaction.own {
-                                this.bg(accent.opacity(0.1))
-                                    .border_color(accent.opacity(0.35))
-                                    .hover(|style| style.bg(accent.opacity(0.22)))
-                            } else {
-                                this.bg(control)
-                                    .border_color(transparent_black())
-                                    .hover(|style| style.bg(selected))
-                            }
+                        .border_color(if reaction.own {
+                            ink
+                        } else {
+                            transparent_black()
                         })
+                        .hover(|style| style.bg(selected))
                         .on_click(act(shell, key, MessageAction::React(reaction.key.clone())))
                         .child(div().max_w(px(140.)).truncate().child(reaction.key.clone()))
                         .child(
                             div()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(if reaction.own { accent } else { text_muted })
+                                .text_color(if reaction.own { ink } else { text_muted })
                                 .child(reaction.count.to_string()),
                         )
                 }),
@@ -424,17 +422,18 @@ pub(super) fn action_bar(
                 });
             })
             .children(QUICK_REACTIONS.iter().enumerate().map(|(index, emoji)| {
-                div()
+                let choice = div()
                     .id(("quick-reaction", index))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .size(px(22.))
+                    .size(px(28.))
                     .rounded_full()
-                    .text_size(px(14.))
+                    .text_size(px(16.))
                     .hover(|style| style.bg(hover))
                     .on_click(act(shell, key, MessageAction::React((*emoji).into())))
-                    .child(*emoji)
+                    .child(*emoji);
+                rise(("quick-reaction-in", index), index, choice)
             }))
             .child(
                 icon_button("more-reactions", IconName::Ellipsis, palette)

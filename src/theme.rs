@@ -3,11 +3,13 @@ use gpui_kit::{App, Hsla, Pixels, Window, black, px, rgb, transparent_black, whi
 
 use crate::prefs::Appearance;
 
-pub const SIDEBAR_DEFAULT_WIDTH: f32 = 300.;
-pub const SIDEBAR_MIN_WIDTH: f32 = 272.;
+pub const SIDEBAR_DEFAULT_WIDTH: f32 = 320.;
+pub const SIDEBAR_MIN_WIDTH: f32 = 300.;
 pub const SIDEBAR_MAX_WIDTH: f32 = 440.;
-pub const SHEET_RADIUS: Pixels = px(14.);
+pub const SHEET_RADIUS: Pixels = px(22.);
+pub const SHEET_INSET: Pixels = px(8.);
 pub const HEADER_HEIGHT: Pixels = px(48.);
+pub const SHEET_HEADER: Pixels = px(64.);
 
 #[derive(Clone, Copy)]
 pub struct Palette {
@@ -27,6 +29,7 @@ pub struct Palette {
     pub control: Hsla,
     pub panel: Hsla,
     pub card: Hsla,
+    pub bubble: Hsla,
     pub ink: Hsla,
     pub on_ink: Hsla,
     pub accent: Hsla,
@@ -45,26 +48,28 @@ impl Palette {
     }
 
     fn dark() -> Self {
+        let ink: Hsla = rgb(0xf3f3f1).into();
         Self {
-            wash: Hsla::from(rgb(0x141316)).opacity(wash_opacity(0.74)),
-            surface: rgb(0x1c1c1f).into(),
-            surface_border: white().opacity(0.08),
+            wash: Hsla::from(rgb(0x0b0b0c)).opacity(wash_opacity(0.9)),
+            surface: rgb(0x151517).into(),
+            surface_border: white().opacity(0.07),
             separator: white().opacity(0.07),
-            text: rgb(0xf2f2f5).into(),
-            text_muted: rgb(0xa3a3ad).into(),
-            text_faint: rgb(0x85858f).into(),
-            hover: white().opacity(0.06),
-            selected: white().opacity(0.10),
-            raised: white().opacity(0.13),
+            text: ink,
+            text_muted: ink.opacity(0.58),
+            text_faint: ink.opacity(0.4),
+            hover: white().opacity(0.05),
+            selected: white().opacity(0.1),
+            raised: rgb(0x232326).into(),
             raised_border: white().opacity(0.06),
-            layer: rgb(0x242427).into(),
+            layer: rgb(0x26262a).into(),
             backdrop: black().opacity(0.4),
-            control: white().opacity(0.08),
-            panel: rgb(0x161618).into(),
+            control: white().opacity(0.075),
+            panel: rgb(0x111113).into(),
             card: white().opacity(0.05),
-            ink: rgb(0xf2f2f5).into(),
-            on_ink: rgb(0x111113).into(),
-            accent: rgb(0x3d8bff).into(),
+            bubble: rgb(0x222225).into(),
+            ink,
+            on_ink: rgb(0x131315).into(),
+            accent: rgb(0x6d86ff).into(),
             on_accent: white(),
             draft: rgb(0xf0a070).into(),
             danger: rgb(0xff6b6b).into(),
@@ -72,26 +77,28 @@ impl Palette {
     }
 
     fn light() -> Self {
+        let ink: Hsla = rgb(0x131315).into();
         Self {
-            wash: Hsla::from(rgb(0xf5f3f0)).opacity(wash_opacity(0.5)),
+            wash: Hsla::from(rgb(0xf1f1ef)).opacity(wash_opacity(0.78)),
             surface: white(),
-            surface_border: black().opacity(0.08),
-            separator: black().opacity(0.07),
-            text: rgb(0x1d1d1f).into(),
-            text_muted: rgb(0x6e6e76).into(),
-            text_faint: rgb(0x9b9ba3).into(),
-            hover: black().opacity(0.045),
-            selected: black().opacity(0.07),
+            surface_border: ink.opacity(0.06),
+            separator: ink.opacity(0.07),
+            text: ink,
+            text_muted: ink.opacity(0.56),
+            text_faint: ink.opacity(0.4),
+            hover: ink.opacity(0.04),
+            selected: ink.opacity(0.08),
             raised: white(),
-            raised_border: black().opacity(0.06),
-            layer: rgb(0xfcfcfd).into(),
+            raised_border: ink.opacity(0.06),
+            layer: white(),
             backdrop: black().opacity(0.22),
-            control: black().opacity(0.055),
-            panel: rgb(0xf5f5f7).into(),
+            control: ink.opacity(0.055),
+            panel: rgb(0xf6f6f4).into(),
             card: white(),
-            ink: rgb(0x111113).into(),
+            bubble: rgb(0xf2f2f0).into(),
+            ink,
             on_ink: white(),
-            accent: rgb(0x2b7af5).into(),
+            accent: rgb(0x2b4bff).into(),
             on_accent: white(),
             draft: rgb(0xd9743f).into(),
             danger: rgb(0xd92d2d).into(),
@@ -123,14 +130,14 @@ pub fn sync(appearance: Appearance, window: &mut Window, cx: &mut App) {
 
     let palette = Palette::of(cx);
     Theme::update(cx, |theme| {
-        theme.colors.primary = palette.accent;
-        theme.colors.primary_hover = palette.accent.opacity(0.9);
-        theme.colors.primary_active = palette.accent.opacity(0.8);
-        theme.colors.primary_foreground = palette.on_accent;
-        theme.colors.button_primary = palette.accent;
-        theme.colors.button_primary_hover = palette.accent.opacity(0.9);
-        theme.colors.button_primary_active = palette.accent.opacity(0.8);
-        theme.colors.button_primary_foreground = palette.on_accent;
+        theme.colors.primary = palette.ink;
+        theme.colors.primary_hover = palette.ink.opacity(0.88);
+        theme.colors.primary_active = palette.ink.opacity(0.78);
+        theme.colors.primary_foreground = palette.on_ink;
+        theme.colors.button_primary = palette.ink;
+        theme.colors.button_primary_hover = palette.ink.opacity(0.88);
+        theme.colors.button_primary_active = palette.ink.opacity(0.78);
+        theme.colors.button_primary_foreground = palette.on_ink;
         theme.colors.ring = palette.accent;
         theme.colors.link = palette.accent;
         theme.colors.link_hover = palette.accent.opacity(0.8);

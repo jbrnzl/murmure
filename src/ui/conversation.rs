@@ -6,8 +6,9 @@ use gpui_kit::component::message_scroller::MessageScroller;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, App, BoxShadow, Context, Div, ExternalPaths,
-    FontWeight, Hsla, MouseButton, Pixels, SharedString, Stateful, StyleRefinement, WeakEntity,
-    Window, black, div, ease_out_quint, prelude::*, px, transparent_black,
+    FontWeight, Hsla, MouseButton, Pixels, SharedString, SpringAnimation, Stateful,
+    StyleRefinement, WeakEntity, Window, black, div, ease_out_quint, prelude::*, px,
+    transparent_black,
 };
 
 use super::composer::{EmojiTarget, mention_token};
@@ -17,30 +18,39 @@ use super::message::{
     Compose, HOVER_GROUP, MessageAction, act, action_bar, deleted, edited_mark, is_actionable,
     message_menu, message_row, quote, reactions, rich_text,
 };
+use super::motion::{SNAP, land, rise, roll};
 use super::reading::{receipts, unread_divider};
+use super::search::FindInConversation;
 use super::shell::{AppShell, ToggleInfo};
 use super::thread::thread_chip;
 use super::widgets::{hint, hint_for, icon_button};
 use crate::model::{Member, Message, Room, Row};
-use crate::theme::{HEADER_HEIGHT, Palette, SHEET_RADIUS};
+use crate::theme::{HEADER_HEIGHT, Palette, SHEET_HEADER, SHEET_INSET, SHEET_RADIUS};
 
 impl AppShell {
     pub(super) fn render_conversation(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let palette = Palette::of(cx);
 
+        let frame = div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .py(SHEET_INSET)
+            .pr(SHEET_INSET)
+            .when(self.prefs.sidebar_hidden, |this| this.pl(SHEET_INSET));
         let sheet = v_flex()
             .flex_1()
             .min_w_0()
-            .when(!self.prefs.sidebar_hidden, |this| {
-                this.rounded_tl(SHEET_RADIUS).rounded_bl(SHEET_RADIUS)
-            })
+            .rounded(SHEET_RADIUS)
             .bg(palette.surface)
+            .border_1()
+            .border_color(palette.surface_border)
             .shadow(vec![
-                BoxShadow::new(px(0.), px(0.), black().opacity(0.14)).blur_radius(px(18.)),
+                BoxShadow::new(px(0.), px(14.), black().opacity(0.05)).blur_radius(px(36.)),
             ])
             .overflow_hidden();
 
@@ -52,13 +62,15 @@ impl AppShell {
                     .into_any_element(),
                 None => empty_state(&palette).into_any_element(),
             };
-            return sheet
-                .child(
-                    self.drag_region("sheet-top", cx)
-                        .flex_shrink_0()
-                        .h(HEADER_HEIGHT),
-                )
-                .child(body);
+            return frame.child(
+                sheet
+                    .child(
+                        self.drag_region("sheet-top", cx)
+                            .flex_shrink_0()
+                            .h(HEADER_HEIGHT),
+                    )
+                    .child(body),
+            );
         };
 
         let rows = self.rows.clone();
@@ -76,19 +88,30 @@ impl AppShell {
             };
             placeholder(text, &palette).into_any_element()
         } else {
+            let entered = self.entered;
+            let landed = self.landed;
             MessageScroller::new("timeline", self.scroller.clone(), move |index, _, cx| {
                 let palette = Palette::of(cx);
-                match rows.get(index) {
-                    Some(row) => {
-                        let state = RowState {
-                            loading_older,
-                            direct,
-                            reacting: reacting.as_ref(),
-                            found: found.as_ref(),
-                        };
-                        render_row(row, state, &palette, &shell, &media)
-                    }
-                    None => div().into_any_element(),
+                let Some(row) = rows.get(index) else {
+                    return div().into_any_element();
+                };
+                let state = RowState {
+                    loading_older,
+                    direct,
+                    reacting: reacting.as_ref(),
+                    found: found.as_ref(),
+                };
+                let content = render_row(row, state, &palette, &shell, &media);
+                // Only while the motion plays: a row scrolled back in must not replay it.
+                let lands =
+                    landed.is_some_and(|(at, first)| index >= first && at.elapsed() < LANDING);
+                if lands {
+                    land(("landed", index), content).into_any_element()
+                } else if entered.elapsed() < ENTERING {
+                    let order = ENTER_ROWS.saturating_sub(rows.len() - 1 - index);
+                    rise(("entered", index), order, content).into_any_element()
+                } else {
+                    content
                 }
             })
             .with_list_style(StyleRefinement::default().pt_2().pb_4())
@@ -102,71 +125,73 @@ impl AppShell {
         let info_open = self.info_open;
         let drop_tint = palette.accent.opacity(0.07);
         let find = self.render_find(&palette, cx);
-        sheet
-            .child(self.render_header(&room, &palette, cx))
-            .children(find)
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .items_stretch()
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(drop_tint))
-                            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
-                                this.stage_paths(paths.paths().to_vec(), cx);
-                            }))
-                            .child(timeline)
-                            .child(self.render_composer(&palette, cx)),
+        let header = self.render_header(&room, &palette, window, cx);
+        let sheet = sheet.child(header).children(find).child(
+            h_flex()
+                .flex_1()
+                .min_h_0()
+                .items_stretch()
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(drop_tint))
+                        .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                            this.stage_paths(paths.paths().to_vec(), cx);
+                        }))
+                        .child(timeline)
+                        .child(self.render_composer(&palette, cx)),
+                )
+                .when(info_open, |this| {
+                    this.child(
+                        div()
+                            .id("room-info-slot")
+                            .flex()
+                            .flex_shrink_0()
+                            .justify_end()
+                            .overflow_hidden()
+                            .child(room_info(&room, &self.members, &self.media, &palette))
+                            .with_animation(
+                                "room-info-in",
+                                Animation::new(Duration::from_millis(220))
+                                    .with_easing(ease_out_quint()),
+                                |this, delta| this.w(INFO_WIDTH * delta).opacity(delta),
+                            ),
                     )
-                    .when(info_open, |this| {
-                        this.child(
-                            div()
-                                .id("room-info-slot")
-                                .flex()
-                                .flex_shrink_0()
-                                .justify_end()
-                                .overflow_hidden()
-                                .child(room_info(&room, &self.members, &self.media, &palette))
-                                .with_animation(
-                                    "room-info-in",
-                                    Animation::new(Duration::from_millis(220))
-                                        .with_easing(ease_out_quint()),
-                                    |this, delta| this.w(INFO_WIDTH * delta).opacity(delta),
-                                ),
-                        )
-                    }),
-            )
+                }),
+        );
+        frame.child(sheet)
     }
 
     fn render_header(
         &self,
         room: &Room,
         palette: &Palette,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let Palette {
-            control, selected, ..
-        } = *palette;
-        let info_open = self.info_open;
+        let hover = palette.hover;
         let threaded = self.thread.is_some();
-
-        let members = (!room.direct && !threaded).then(|| match room.members {
-            1 => "1 member".to_owned(),
-            count => format!("{count} members"),
-        });
+        let (name, detail): (SharedString, SharedString) = if threaded {
+            ("Thread".into(), room.name.clone())
+        } else if room.direct {
+            (room.name.clone(), room.subtitle.clone())
+        } else {
+            let members = match room.members {
+                1 => "1 member".to_owned(),
+                count => format!("{count} members"),
+            };
+            (room.name.clone(), members.into())
+        };
         let title = h_flex()
             .id("room-title")
-            .gap_2()
-            .h(px(30.))
-            .max_w(px(420.))
-            .pl(px(5.))
+            .min_w_0()
+            .gap_3()
+            .h(px(48.))
+            .pl(px(6.))
             .pr_3()
             .rounded_full()
-            .bg(control)
-            .hover(|style| style.bg(selected))
+            .hover(|style| style.bg(hover))
             // Keeps a press on the title from starting a window drag.
             .on_mouse_down(MouseButton::Left, |_, window, cx| {
                 window.prevent_default();
@@ -179,80 +204,144 @@ impl AppShell {
                     this.toggle_info(cx)
                 }
             }))
-            .map(|this| {
-                if threaded {
-                    this.pl_2p5()
-                        .child(
-                            Icon::new(IconName::ArrowLeft)
-                                .size_3p5()
-                                .text_color(palette.text_muted),
-                        )
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .text_size(px(13.5))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child("Thread"),
-                        )
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(px(12.5))
-                                .text_color(palette.text_muted)
-                                .child(room.name.clone()),
-                        )
-                } else {
-                    this.child(self.media.avatar(
-                        room.avatar.as_ref(),
-                        &room.name,
-                        px(20.),
-                        room.direct,
-                    ))
+            .child(if threaded {
+                div()
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .justify_center()
+                    .size(px(38.))
+                    .rounded_full()
+                    .bg(palette.control)
+                    .child(Icon::new(IconName::ArrowLeft).size_4())
+            } else {
+                self.media
+                    .avatar(room.avatar.as_ref(), &room.name, px(38.), room.direct)
+            })
+            .child(
+                v_flex()
+                    .min_w_0()
                     .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(13.5))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(room.name.clone()),
+                        roll("room-name", name, px(21.), window, cx)
+                            .text_size(px(16.))
+                            .font_weight(FontWeight::SEMIBOLD),
                     )
-                }
-            })
-            .when_some(members, |this, members| {
-                this.child(
-                    div()
-                        .flex_shrink_0()
-                        .text_size(px(12.5))
-                        .text_color(palette.text_muted)
-                        .child(members),
-                )
-            })
-            .when(room.encrypted && !threaded, |this| {
-                this.child(
-                    Icon::new(IconName::Lock)
-                        .size_3()
-                        .text_color(palette.text_faint),
-                )
-            });
+                    .child(
+                        h_flex()
+                            .gap_1()
+                            .text_size(px(12.))
+                            .text_color(palette.text_muted)
+                            .child(roll("room-detail", detail, px(16.), window, cx))
+                            .when(room.encrypted && !threaded, |this| {
+                                this.child(
+                                    Icon::new(IconName::Lock)
+                                        .size(px(11.))
+                                        .text_color(palette.text_faint),
+                                )
+                            }),
+                    ),
+            );
 
+        // The toggle and the window buttons sit over the sheet when the sidebar is hidden.
+        let lead = if !self.prefs.sidebar_hidden {
+            px(10.)
+        } else if cfg!(target_os = "macos") {
+            px(104.)
+        } else {
+            px(38.)
+        };
         self.drag_region("sheet-top", cx)
             .flex()
             .flex_shrink_0()
             .items_center()
-            .h(HEADER_HEIGHT)
-            .px_3()
-            .child(div().flex_1())
+            .gap_1()
+            .h(SHEET_HEADER)
+            .pl(lead)
+            .pr(px(14.))
             .child(title)
+            .child(div().flex_1())
             .child(
-                h_flex().flex_1().justify_end().child(
-                    icon_button("room-info", IconName::PanelRight, palette)
-                        .size(px(30.))
-                        .rounded_full()
-                        .bg(if info_open { selected } else { control })
-                        .tooltip(hint_for("Room info", ToggleInfo))
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_info(cx))),
-                ),
+                self.header_button(0, "find", IconName::Search, "Search", false, palette, cx)
+                    .tooltip(hint_for("Search in this conversation", FindInConversation))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.find_in_conversation(&FindInConversation, window, cx)
+                    })),
+            )
+            .child(
+                self.header_button(
+                    1,
+                    "room-info",
+                    IconName::Info,
+                    "Info",
+                    self.info_open,
+                    palette,
+                    cx,
+                )
+                .tooltip(hint_for("Room info", ToggleInfo))
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_info(cx))),
+            )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn header_button(
+        &self,
+        index: usize,
+        id: &'static str,
+        icon: IconName,
+        label: &'static str,
+        on: bool,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let Palette {
+            control,
+            selected,
+            text,
+            text_muted,
+            ..
+        } = *palette;
+        let hovered = self.header_hover == Some(index);
+        h_flex()
+            .id(id)
+            .flex_shrink_0()
+            .h(px(34.))
+            .min_w(px(34.))
+            .px(px(8.5))
+            .rounded_full()
+            .text_color(if on || hovered { text } else { text_muted })
+            .when(on || hovered, |this| this.bg(control))
+            .active(|style| style.bg(selected))
+            // Keeps a press on the button from starting a window drag.
+            .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+            })
+            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                if *hovered {
+                    this.header_hover = Some(index);
+                } else if this.header_hover == Some(index) {
+                    this.header_hover = None;
+                }
+                cx.notify();
+            }))
+            .child(Icon::new(icon).size(px(17.)))
+            .child(
+                div()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(label)
+                    .with_spring(
+                        ("header-label", index),
+                        SpringAnimation::new(SNAP).to(hovered),
+                        |this, phase| {
+                            let level = phase.0.max(0.);
+                            this.max_w(px(72. * level))
+                                .pl(px(7. * level.min(1.)))
+                                .opacity(level.min(1.))
+                        },
+                    ),
             )
     }
 
@@ -276,15 +365,8 @@ impl AppShell {
             .max_w(LANE - px(24.))
             .children(popover)
             .children(self.render_typing(palette));
-        let capsule = v_flex()
-            .rounded(px(24.))
-            .bg(palette.card)
-            .border_1()
-            .border_color(palette.surface_border)
-            .shadow(vec![
-                BoxShadow::new(px(0.), px(4.), black().opacity(0.08)).blur_radius(px(16.)),
-            ]);
-        let frame = h_flex().flex_shrink_0().justify_center().px_4().pb_4();
+        let capsule = v_flex().rounded(px(26.)).bg(control);
+        let frame = h_flex().flex_shrink_0().justify_center().px_4().pb(px(14.));
         frame.child(
             lane.child(
                 capsule
@@ -293,13 +375,12 @@ impl AppShell {
                     .child(
                         h_flex()
                             .items_end()
-                            .gap_1p5()
-                            .p(px(7.))
+                            .gap_1()
+                            .p(px(8.))
                             .child(
                                 icon_button("attach", IconName::Plus, palette)
-                                    .size(px(32.))
+                                    .size(px(36.))
                                     .rounded_full()
-                                    .bg(control)
                                     .tooltip(hint("Attach a file"))
                                     .on_click(cx.listener(|this, _, _, cx| this.attach(cx))),
                             )
@@ -317,7 +398,7 @@ impl AppShell {
                             )
                             .child(
                                 icon_button("emoji", IconName::FaceSlightlySmiling, palette)
-                                    .size(px(32.))
+                                    .size(px(36.))
                                     .rounded_full()
                                     .tooltip(hint("Emoji"))
                                     .on_click(cx.listener(|this, _, window, cx| {
@@ -331,7 +412,7 @@ impl AppShell {
                                     .flex_shrink_0()
                                     .items_center()
                                     .justify_center()
-                                    .size(px(32.))
+                                    .size(px(36.))
                                     .rounded_full()
                                     .map(|this| {
                                         if can_send {
@@ -354,6 +435,9 @@ impl AppShell {
     }
 }
 
+const ENTERING: Duration = Duration::from_millis(900);
+const LANDING: Duration = Duration::from_millis(900);
+const ENTER_ROWS: usize = 12;
 const LANE: Pixels = px(724.);
 const BUBBLE_MAX: Pixels = px(480.);
 const AVATAR_SLOT: Pixels = px(36.);
@@ -591,19 +675,12 @@ fn render_row(
         }
         Row::Day { label, .. } => h_flex()
             .justify_center()
-            .pt_4()
+            .pt_5()
             .pb_1()
-            .child(
-                h_flex()
-                    .h(px(22.))
-                    .px_2p5()
-                    .rounded_full()
-                    .bg(palette.hover)
-                    .text_size(px(11.5))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(palette.text_muted)
-                    .child(label.clone()),
-            )
+            .text_size(px(11.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(palette.text_faint)
+            .child(label.clone())
             .into_any_element(),
         Row::Unread => lane(unread_divider(palette)).into_any_element(),
         Row::Message {
@@ -659,9 +736,9 @@ fn bubble(message: &Message, palette: &Palette) -> Div {
     div()
         .min_w_0()
         .max_w(BUBBLE_MAX)
-        .px(px(12.))
-        .py(px(7.))
-        .rounded(px(18.))
+        .px(px(14.))
+        .py(px(8.))
+        .rounded(px(19.))
         .border_1()
         .text_size(px(14.5))
         .line_height(px(21.))
@@ -677,7 +754,7 @@ fn bubble(message: &Message, palette: &Palette) -> Div {
                     .border_color(transparent_black())
                     .text_color(palette.on_ink)
             } else {
-                this.bg(palette.control).border_color(transparent_black())
+                this.bg(palette.bubble).border_color(transparent_black())
             }
         })
 }
@@ -927,14 +1004,13 @@ fn frame(
                     .pb_0p5()
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(px(12.5))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(palette.text_muted)
                             .child(message.sender.clone()),
                     )
                     .child(
                         div()
-                            .text_size(px(11.5))
+                            .text_size(px(11.))
                             .text_color(palette.text_faint)
                             .child(message.time.clone()),
                     ),
@@ -947,6 +1023,6 @@ fn frame(
 
     let mark = shape.found.then(|| palette.accent.opacity(0.12));
     message_row(key)
-        .pt(if leads_group { px(10.) } else { px(3.) })
+        .pt(if leads_group { px(14.) } else { px(3.) })
         .child(marked_lane(column, mark))
 }

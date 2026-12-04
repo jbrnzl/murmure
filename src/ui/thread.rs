@@ -98,7 +98,7 @@ pub(super) fn thread_chip(
     shell: &WeakEntity<AppShell>,
 ) -> Option<Stateful<Div>> {
     let thread = message.thread.as_ref()?;
-    let Palette { accent, hover, .. } = *palette;
+    let hover = palette.hover;
     let count = match thread.replies {
         1 => "1 reply".to_owned(),
         count => format!("{count} replies"),
@@ -119,13 +119,12 @@ pub(super) fn thread_chip(
             .child(
                 Icon::new(IconName::MessagesSquare)
                     .size_3p5()
-                    .text_color(accent),
+                    .text_color(palette.text_muted),
             )
             .child(
                 div()
                     .flex_shrink_0()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(accent)
                     .child(count),
             )
             .when_some(thread.latest.as_ref(), |this, latest| {
