@@ -30,6 +30,12 @@ pub struct Account {
     pub avatar: Option<SharedString>,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum Presence {
+    Online,
+    Away,
+}
+
 #[derive(Clone)]
 pub struct Room {
     pub id: SharedString,
@@ -37,6 +43,8 @@ pub struct Room {
     pub subtitle: SharedString,
     pub favourite: bool,
     pub direct: bool,
+    pub peer: Option<SharedString>,
+    pub presence: Option<Presence>,
     pub encrypted: bool,
     pub unread: u64,
     pub highlight: bool,

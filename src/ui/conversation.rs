@@ -24,7 +24,7 @@ use super::reading::{receipts, unread_divider};
 use super::search::FindInConversation;
 use super::shell::{AppShell, ToggleInfo};
 use super::thread::thread_chip;
-use super::widgets::{hint, hint_for, icon_button};
+use super::widgets::{hint, hint_for, icon_button, with_presence};
 use crate::model::{Member, Message, Room, Row};
 use crate::theme::{HEADER_HEIGHT, Palette, SHEET_HEADER, SHEET_INSET, SHEET_RADIUS};
 
@@ -222,8 +222,10 @@ impl AppShell {
                     .bg(palette.control)
                     .child(Icon::new(IconName::ArrowLeft).size_4())
             } else {
-                self.media
-                    .avatar(room.avatar.as_ref(), &room.name, px(38.), room.direct)
+                let face =
+                    self.media
+                        .avatar(room.avatar.as_ref(), &room.name, px(38.), room.direct);
+                with_presence(face, room.presence, px(38.), palette.surface, palette)
             })
             .child(
                 v_flex()
@@ -504,7 +506,13 @@ fn room_info(
                 .gap_1p5()
                 .pt_4()
                 .pb_1()
-                .child(media.avatar(room.avatar.as_ref(), &room.name, px(56.), room.direct))
+                .child(with_presence(
+                    media.avatar(room.avatar.as_ref(), &room.name, px(56.), room.direct),
+                    room.presence,
+                    px(56.),
+                    palette.panel,
+                    palette,
+                ))
                 .child(
                     div()
                         .pt_1()

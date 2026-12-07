@@ -33,7 +33,7 @@ use super::viewer::Viewer;
 
 use crate::flavor;
 use crate::matrix::{Command, Event, Matrix};
-use crate::model::{Account, Member, Room, Row, Space, Trust};
+use crate::model::{Account, Member, Presence, Room, Row, Space, Trust};
 use crate::prefs::Prefs;
 use crate::theme::{self, HEADER_HEIGHT, Palette, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH};
 
@@ -73,6 +73,7 @@ pub struct AppShell {
     pub(super) login_error: Option<SharedString>,
     pub(super) account: Option<Account>,
     pub(super) rooms: Vec<Room>,
+    presence: HashMap<SharedString, Presence>,
     pub(super) invites: Invites,
     pub(super) spaces: Vec<Space>,
     pub(super) active_space: Option<SharedString>,
@@ -238,6 +239,7 @@ impl AppShell {
             login_error: None,
             account: None,
             rooms: Vec::new(),
+            presence: HashMap::new(),
             invites: Invites::default(),
             spaces: Vec::new(),
             active_space: None,
@@ -335,11 +337,20 @@ impl AppShell {
             }
             Event::Rooms { rooms, spaces } => {
                 let previous = std::mem::replace(&mut self.rooms, rooms);
+                self.mark_presence();
                 self.spaces = spaces;
                 if self.space().is_none() {
                     self.active_space = None;
                 }
                 self.unread_changed(&previous, window, cx);
+                if let Some((_, panel)) = &self.panel {
+                    let rooms = self.rooms.clone();
+                    panel.update(cx, |panel, cx| panel.set_rooms(rooms, cx));
+                }
+            }
+            Event::Presence(presence) => {
+                self.presence = presence;
+                self.mark_presence();
                 if let Some((_, panel)) = &self.panel {
                     let rooms = self.rooms.clone();
                     panel.update(cx, |panel, cx| panel.set_rooms(rooms, cx));
@@ -417,6 +428,13 @@ impl AppShell {
             } => self.show_notification(room_id, title, body, window, cx),
         }
         cx.notify();
+    }
+
+    fn mark_presence(&mut self) {
+        for room in &mut self.rooms {
+            let peer = room.peer.as_ref();
+            room.presence = peer.and_then(|peer| self.presence.get(peer).copied());
+        }
     }
 
     pub(super) fn room(&self) -> Option<&Room> {

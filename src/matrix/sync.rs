@@ -164,14 +164,13 @@ async fn room_summary(room: &SdkRoom) -> Room {
         .cached_display_name()
         .map(|name| name.to_string())
         .unwrap_or_else(|| room.room_id().to_string());
+    let peer = direct
+        .then(|| room.direct_targets().into_iter().next())
+        .flatten()
+        .map(|target| target.to_string());
     let subtitle = match room.topic() {
         Some(topic) if !topic.is_empty() => topic,
-        _ if direct => room
-            .direct_targets()
-            .into_iter()
-            .next()
-            .map(|target| target.to_string())
-            .unwrap_or_default(),
+        _ if direct => peer.clone().unwrap_or_default(),
         _ => match room.joined_members_count() {
             1 => "1 member".to_owned(),
             count => format!("{count} members"),
@@ -185,6 +184,8 @@ async fn room_summary(room: &SdkRoom) -> Room {
         subtitle: subtitle.into(),
         favourite: room.is_favourite(),
         direct,
+        peer: peer.map(Into::into),
+        presence: None,
         encrypted: room.encryption_state().is_encrypted(),
         unread: room.num_unread_messages(),
         highlight: room.num_unread_mentions() > 0,

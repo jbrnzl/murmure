@@ -36,6 +36,8 @@ pub struct Palette {
     pub on_accent: Hsla,
     pub draft: Hsla,
     pub danger: Hsla,
+    pub online: Hsla,
+    pub away: Hsla,
 }
 
 impl Palette {
@@ -73,6 +75,8 @@ impl Palette {
             on_accent: white(),
             draft: rgb(0xf0a070).into(),
             danger: rgb(0xff6b6b).into(),
+            online: rgb(0x3ccf7e).into(),
+            away: rgb(0xf0b445).into(),
         }
     }
 
@@ -102,6 +106,8 @@ impl Palette {
             on_accent: white(),
             draft: rgb(0xd9743f).into(),
             danger: rgb(0xd92d2d).into(),
+            online: rgb(0x23a55a).into(),
+            away: rgb(0xe3a008).into(),
         }
     }
 }

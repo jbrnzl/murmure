@@ -15,7 +15,7 @@ use super::motion::{BOUNCE, DRIFT, SNAP, rise, roll};
 use super::shell::{AppShell, NewConversation, OpenSettings, RoomAction, ToggleSidebar};
 use super::widgets::{
     ROW_HEIGHT, ROW_RADIUS, hint_for, icon_button, list_row, list_row_text, shade, shortcut,
-    soft_shadow,
+    soft_shadow, with_presence,
 };
 use crate::model::{Room, Space, Trust};
 use crate::theme::{HEADER_HEIGHT, Palette, SIDEBAR_DEFAULT_WIDTH};
@@ -906,8 +906,15 @@ impl AppShell {
             .child(if lifted {
                 div().flex_shrink_0().size(FACE)
             } else {
-                self.media
-                    .avatar(room.avatar.as_ref(), &room.name, FACE, room.direct)
+                let face = self
+                    .media
+                    .avatar(room.avatar.as_ref(), &room.name, FACE, room.direct);
+                let behind = if selected {
+                    palette.raised
+                } else {
+                    palette.wash.opacity(1.)
+                };
+                with_presence(face, room.presence, FACE, behind, palette)
             })
             .child(list_row_text(
                 room.name.clone(),

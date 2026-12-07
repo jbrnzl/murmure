@@ -4,6 +4,7 @@ mod invites;
 mod media;
 mod notifications;
 mod outgoing;
+mod presence;
 mod reading;
 mod session;
 mod sync;
@@ -14,6 +15,7 @@ pub use matrix_sdk_ui::timeline::TimelineEventItemId as MessageId;
 pub use media::{MediaKind, MediaRequest, Upload};
 pub use outgoing::{Mention, Outgoing};
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -30,7 +32,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::JoinHandle;
 
 use crate::flavor;
-use crate::model::{Account, Invitation, Member, Room, Row, Space, Trust, Verifying};
+use crate::model::{Account, Invitation, Member, Presence, Room, Row, Space, Trust, Verifying};
 
 pub use verification::Answer;
 
@@ -114,6 +116,7 @@ pub enum Event {
         rooms: Vec<Room>,
         spaces: Vec<Space>,
     },
+    Presence(HashMap<SharedString, Presence>),
     Timeline {
         room_id: SharedString,
         rows: Vec<Row>,
@@ -709,6 +712,7 @@ async fn try_start_session(
     });
 
     let trust = tokio::spawn(verification::watch_trust(client.clone(), events.clone()));
+    let presence = tokio::spawn(presence::watch(client.clone(), events.clone()));
     verification::watch_requests(&client, commands.clone());
 
     let (typing, notices) = unbounded_channel();
@@ -720,7 +724,14 @@ async fn try_start_session(
         timeline: None,
         thread: None,
         verification: None,
-        tasks: vec![rooms, profile, session_changes, trust, typing_notices],
+        tasks: vec![
+            rooms,
+            profile,
+            session_changes,
+            trust,
+            presence,
+            typing_notices,
+        ],
         panel: None,
         timeline_task: None,
         thread_task: None,

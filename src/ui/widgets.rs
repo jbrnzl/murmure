@@ -6,6 +6,7 @@ use gpui_kit::{
     SharedString, Stateful, Window, black, div, hsla, prelude::*, px, transparent_black,
 };
 
+use crate::model::Presence;
 use crate::theme::Palette;
 
 pub fn icon_button(id: &'static str, icon: IconName, palette: &Palette) -> Stateful<Div> {
@@ -166,6 +167,35 @@ pub fn tag(label: &'static str, palette: &Palette) -> Div {
 
 pub fn avatar_radius(size: Pixels, round: bool) -> Pixels {
     if round { size } else { size * 0.3 }
+}
+
+pub fn with_presence(
+    face: Div,
+    presence: Option<Presence>,
+    size: Pixels,
+    behind: Hsla,
+    palette: &Palette,
+) -> Div {
+    let Some(presence) = presence else {
+        return face;
+    };
+    let dot = (size * 0.27).clamp(px(9.), px(14.));
+    // Centres the dot on the rim of a round face, down and to the right.
+    let inset = size * 0.146 - dot / 2.;
+    div().relative().flex_shrink_0().child(face).child(
+        div()
+            .absolute()
+            .right(inset)
+            .bottom(inset)
+            .size(dot)
+            .rounded_full()
+            .border_2()
+            .border_color(behind)
+            .bg(match presence {
+                Presence::Online => palette.online,
+                Presence::Away => palette.away,
+            }),
+    )
 }
 
 const SHADES: [f32; 6] = [135., 25., 320., 265., 215., 45.];

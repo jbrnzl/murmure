@@ -11,8 +11,9 @@ use gpui_kit::{
 use super::media::Media;
 use super::search::FindInConversation;
 use super::shell::{AppShell, NewConversation, OpenSettings, ToggleLayer};
+use super::widgets::with_presence;
 use crate::matrix::Command;
-use crate::model::Trust;
+use crate::model::{Presence, Trust};
 use crate::theme::Palette;
 
 #[derive(Clone)]
@@ -33,6 +34,7 @@ enum Lead {
     Avatar {
         direct: bool,
         picture: Option<SharedString>,
+        presence: Option<Presence>,
     },
     Icon(IconName),
 }
@@ -66,8 +68,13 @@ impl LayerRow {
         } = self;
         CommandItem::new().label(title.clone()).child(move |_, _| {
             let lead = match &lead {
-                Lead::Avatar { direct, picture } => {
-                    media.avatar(picture.as_ref(), &title, px(22.), *direct)
+                Lead::Avatar {
+                    direct,
+                    picture,
+                    presence,
+                } => {
+                    let face = media.avatar(picture.as_ref(), &title, px(22.), *direct);
+                    with_presence(face, *presence, px(22.), palette.layer, &palette)
                 }
                 Lead::Icon(icon) => div()
                     .flex()
@@ -239,6 +246,7 @@ impl AppShell {
                 lead: Lead::Avatar {
                     direct: room.direct,
                     picture: room.avatar.clone(),
+                    presence: room.presence,
                 },
                 title: room.name.clone(),
                 detail: (!room.subtitle.is_empty()).then(|| room.subtitle.clone()),
@@ -334,6 +342,7 @@ impl AppShell {
                 lead: Lead::Avatar {
                     direct: invitation.direct,
                     picture: None,
+                    presence: None,
                 },
                 title: invitation.name.clone(),
                 detail: if invitation.inviter_id.is_empty() {

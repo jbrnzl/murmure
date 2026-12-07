@@ -13,8 +13,10 @@ use gpui_kit::{
 use super::media::Media;
 use super::message::CancelCompose;
 use super::shell::AppShell;
+use super::widgets::with_presence;
 use crate::matrix::{Command, Matrix, Outgoing};
 use crate::model::{Message, Room, Row};
+use crate::theme::Palette;
 
 const WIDTH: Pixels = px(340.);
 const MARGIN: Pixels = px(10.);
@@ -501,6 +503,7 @@ impl QuickPanel {
 
     fn render_people(&self, cx: &mut Context<Self>) -> Div {
         let people = self.people(cx);
+        let palette = Palette::of(cx);
         let cells = people.into_iter().map(|room| {
             let room_id = room.id.clone();
             let unread = room.unread > 0 || room.highlight;
@@ -510,10 +513,14 @@ impl QuickPanel {
                 .w(px(96.))
                 .items_center()
                 .gap_1()
-                .child(
+                .child(with_presence(
                     self.media
                         .avatar(room.avatar.as_ref(), &room.name, px(64.), true),
-                )
+                    room.presence,
+                    px(64.),
+                    glass().opacity(1.),
+                    &palette,
+                ))
                 .child(
                     div()
                         .max_w_full()
