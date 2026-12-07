@@ -24,11 +24,12 @@ use gpui_kit::SharedString;
 use matrix_sdk::notification_settings::RoomNotificationMode;
 use matrix_sdk::room::edit::EditedContent;
 use matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType;
-use matrix_sdk::ruma::{RoomId, UserId};
+use matrix_sdk::ruma::{OwnedUserId, RoomId, UserId};
 use matrix_sdk::{Client, Room as SdkRoom, RoomMemberships, SessionChange};
 use matrix_sdk_ui::sync_service::SyncService;
 use matrix_sdk_ui::timeline::{RoomExt as _, Timeline, TimelineFocus};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 use crate::flavor;
@@ -73,6 +74,7 @@ pub enum Command {
     Upload(Upload),
     LoadOlder,
     LoadMembers,
+    WatchPresence(Vec<SharedString>),
     StartChat(String),
     SetFavourite {
         room_id: SharedString,
@@ -202,6 +204,7 @@ struct Session {
     thread_task: Option<JoinHandle<()>>,
     panel_task: Option<JoinHandle<()>>,
     typing: UnboundedSender<(SdkRoom, bool)>,
+    watched: watch::Sender<Vec<OwnedUserId>>,
 }
 
 impl Session {
@@ -418,6 +421,19 @@ async fn run(
                                 Event::Error(format!("Could not load members: {error:#}"))
                             }
                         });
+                    });
+                }
+            }
+            Command::WatchPresence(people) => {
+                if let Some(session) = &session {
+                    let people: Vec<_> = people
+                        .iter()
+                        .filter_map(|person| UserId::parse(person.as_ref()).ok())
+                        .collect();
+                    session.watched.send_if_modified(|watched| {
+                        let changed = *watched != people;
+                        *watched = people;
+                        changed
                     });
                 }
             }
@@ -712,7 +728,8 @@ async fn try_start_session(
     });
 
     let trust = tokio::spawn(verification::watch_trust(client.clone(), events.clone()));
-    let presence = tokio::spawn(presence::watch(client.clone(), events.clone()));
+    let (watched, watching) = watch::channel(Vec::new());
+    let presence = tokio::spawn(presence::watch(client.clone(), watching, events.clone()));
     verification::watch_requests(&client, commands.clone());
 
     let (typing, notices) = unbounded_channel();
@@ -737,6 +754,7 @@ async fn try_start_session(
         thread_task: None,
         panel_task: None,
         typing,
+        watched,
     })
 }
 

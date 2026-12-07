@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::time::Duration;
 
 use gpui_kit::assets::IconName;
@@ -25,7 +26,7 @@ use super::search::FindInConversation;
 use super::shell::{AppShell, ToggleInfo};
 use super::thread::thread_chip;
 use super::widgets::{hint, hint_for, icon_button, with_presence};
-use crate::model::{Member, Message, Room, Row};
+use crate::model::{Member, Message, Presence, Room, Row};
 use crate::theme::{HEADER_HEIGHT, Palette, SHEET_HEADER, SHEET_INSET, SHEET_RADIUS};
 
 impl AppShell {
@@ -157,7 +158,13 @@ impl AppShell {
                             .flex_shrink_0()
                             .justify_end()
                             .overflow_hidden()
-                            .child(room_info(&room, &self.members, &self.media, &palette))
+                            .child(room_info(
+                                &room,
+                                &self.members,
+                                &self.presence,
+                                &self.media,
+                                &palette,
+                            ))
                             .with_animation(
                                 "room-info-in",
                                 Animation::new(Duration::from_millis(220))
@@ -453,12 +460,13 @@ const AVATAR_SLOT: Pixels = px(36.);
 const ALBUM_PAIR: Pixels = px(200.);
 const ALBUM_TILE: Pixels = px(156.);
 const ALBUM_GAP: Pixels = px(4.);
-const SHOWN_MEMBERS: usize = 200;
+pub(super) const SHOWN_MEMBERS: usize = 200;
 const INFO_WIDTH: Pixels = px(264.);
 
 fn room_info(
     room: &Room,
     members: &[Member],
+    presence: &HashMap<SharedString, Presence>,
     media: &Media,
     palette: &Palette,
 ) -> impl IntoElement + use<> {
@@ -558,11 +566,12 @@ fn room_info(
                             .h(px(46.))
                             .px_3()
                             .when(index > 0, |this| this.border_t_1().border_color(separator))
-                            .child(media.avatar(
-                                member.avatar.as_ref(),
-                                &member.name,
+                            .child(with_presence(
+                                media.avatar(member.avatar.as_ref(), &member.name, px(24.), true),
+                                presence.get(&member.user_id).copied(),
                                 px(24.),
-                                true,
+                                palette.panel.blend(card),
+                                palette,
                             ))
                             .child(
                                 v_flex()

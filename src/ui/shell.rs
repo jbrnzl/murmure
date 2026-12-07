@@ -15,6 +15,7 @@ use gpui_kit::{
 };
 
 use super::composer::{Draft, EmojiTarget, Suggest};
+use super::conversation::SHOWN_MEMBERS;
 use super::emoji::EmojiPicker;
 use super::invitation::Invites;
 use super::layer::LayerAction;
@@ -73,7 +74,7 @@ pub struct AppShell {
     pub(super) login_error: Option<SharedString>,
     pub(super) account: Option<Account>,
     pub(super) rooms: Vec<Room>,
-    presence: HashMap<SharedString, Presence>,
+    pub(super) presence: HashMap<SharedString, Presence>,
     pub(super) invites: Invites,
     pub(super) spaces: Vec<Space>,
     pub(super) active_space: Option<SharedString>,
@@ -391,6 +392,7 @@ impl AppShell {
             Event::Members { room_id, members } => {
                 if self.selected.as_ref() == Some(&room_id) {
                     self.members = members;
+                    self.watch_members();
                 }
             }
             Event::Typing { room_id, names } => {
@@ -428,6 +430,15 @@ impl AppShell {
             } => self.show_notification(room_id, title, body, window, cx),
         }
         cx.notify();
+    }
+
+    // Presence is asked for one person at a time, so only the members on show are followed.
+    fn watch_members(&self) {
+        let shown = if self.info_open { SHOWN_MEMBERS } else { 0 };
+        let people = self.members.iter().take(shown);
+        self.matrix.send(Command::WatchPresence(
+            people.map(|member| member.user_id.clone()).collect(),
+        ));
     }
 
     fn mark_presence(&mut self) {
@@ -505,6 +516,7 @@ impl AppShell {
         if self.info_open {
             self.matrix.send(Command::LoadMembers);
         }
+        self.watch_members();
         cx.notify();
     }
 
@@ -664,6 +676,7 @@ impl AppShell {
         self.loading_older = false;
         self.arrived = None;
         self.members.clear();
+        self.watch_members();
         self.close_typing();
         self.drop_compose(cx);
         self.close_viewer(cx);
