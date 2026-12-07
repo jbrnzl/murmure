@@ -17,6 +17,26 @@ const PERIOD: Duration = Duration::from_secs(60);
 const SETTLING: Duration = Duration::from_secs(3);
 const PEERS: usize = 50;
 const AT_ONCE: usize = 8;
+const BEAT: Duration = Duration::from_secs(20);
+
+// The sync in use marks nobody as present, and the server drops a presence that is not repeated.
+pub async fn announce(client: Client) {
+    let Some(own) = client.user_id().map(ToOwned::to_owned) else {
+        return;
+    };
+    loop {
+        // Sent back as it stands, since leaving the status message out would erase it.
+        if let Ok(current) = client
+            .send(get_presence::v3::Request::new(own.clone()))
+            .await
+        {
+            let _ = client
+                .set_presence(PresenceState::Online, current.status_msg, true)
+                .await;
+        }
+        tokio::time::sleep(BEAT).await;
+    }
+}
 
 // The sync in use carries no presence, so each direct chat's person and each watched one is asked about.
 pub async fn watch(

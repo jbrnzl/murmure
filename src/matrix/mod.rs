@@ -730,6 +730,7 @@ async fn try_start_session(
     let trust = tokio::spawn(verification::watch_trust(client.clone(), events.clone()));
     let (watched, watching) = watch::channel(Vec::new());
     let presence = tokio::spawn(presence::watch(client.clone(), watching, events.clone()));
+    let announcing = tokio::spawn(presence::announce(client.clone()));
     verification::watch_requests(&client, commands.clone());
 
     let (typing, notices) = unbounded_channel();
@@ -747,6 +748,7 @@ async fn try_start_session(
             session_changes,
             trust,
             presence,
+            announcing,
             typing_notices,
         ],
         panel: None,
