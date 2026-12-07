@@ -4,12 +4,12 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::ButtonVariant;
 use gpui_kit::component::input::Position;
 use gpui_kit::component::menu::{ContextMenu, ContextMenuExt, PopupMenuItem};
-use gpui_kit::component::text::{TextView, TextViewStyle};
+use gpui_kit::component::text::TextView;
 use gpui_kit::component::{Icon, WindowExt as _, h_flex};
 use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, App, BoxShadow, ClickEvent, ClipboardItem, Context,
     Div, FontWeight, Hsla, MouseButton, Pixels, SharedString, Stateful, WeakEntity, Window,
-    actions, black, div, ease_out_quint, prelude::*, px, rems,
+    actions, black, div, ease_out_quint, prelude::*, px,
 };
 
 use super::composer::EmojiTarget;
@@ -306,8 +306,8 @@ pub(super) fn act(
 }
 
 pub(super) fn rich_text(html: &SharedString) -> TextView {
+    // Left without a style of its own: one would stop the text from taking its bubble's colour.
     TextView::html("body", html.clone())
-        .style(TextViewStyle::default().paragraph_gap(rems(0.4)))
         .selectable(false)
         .on_link_click(|url, event, _, cx| {
             let secondary =
