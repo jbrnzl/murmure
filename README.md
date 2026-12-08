@@ -10,12 +10,7 @@
 
 <p align="center"><sub>For Macs with an Apple chip (M1 or later).</sub></p>
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/screens/conversation-dark.png">
-    <img src="docs/screens/conversation-light.png" width="860" alt="A group conversation in Murmure, with a picture, reactions and a reply">
-  </picture>
-</p>
+https://github.com/user-attachments/assets/e1afd0e9-8902-4466-8380-7203e24a84a5
 
 ## How to install
 
@@ -32,6 +27,13 @@ Murmure does not update itself yet. To get a newer version, download it again fr
 ### Conversations
 
 Messages as bubbles, with replies, reactions, edits, formatted text, pictures and files. Read receipts, typing notices and presence show who is around, and a divider marks where you stopped reading.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screens/conversation-dark.png">
+    <img src="docs/screens/conversation-light.png" width="860" alt="A group conversation in Murmure, with a picture, reactions and a reply">
+  </picture>
+</p>
 
 To react, the bubble turns into a row of emoji, and the one you pick lands under the message.
 
