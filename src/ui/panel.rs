@@ -5,9 +5,10 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::{
     Animation, AnimationExt as _, AnyWindowHandle, App, Bounds, Context, Div, Entity, FocusHandle,
-    FontWeight, Hsla, Pixels, ScrollHandle, SharedString, Stateful, Subscription, Task, WeakEntity,
-    Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div,
-    ease_out_quint, linear_color_stop, linear_gradient, point, prelude::*, px, rgb, size, white,
+    FontWeight, HoverListenerMode, Hsla, Pixels, ScrollHandle, SharedString, Stateful,
+    Subscription, Task, WeakEntity, Window, WindowBackgroundAppearance, WindowBounds, WindowKind,
+    WindowOptions, div, ease_out_quint, linear_color_stop, linear_gradient, point, prelude::*, px,
+    rgb, size, white,
 };
 
 use super::media::Media;
@@ -24,7 +25,7 @@ const PEEK_HEIGHT: Pixels = px(128.);
 const CHAT_HEIGHT: Pixels = px(304.);
 const PEOPLE_HEIGHT: Pixels = px(286.);
 const RADIUS: Pixels = px(30.);
-const PEEK_TIME: Duration = Duration::from_secs(7);
+const IDLE_TIME: Duration = Duration::from_secs(7);
 const GROW: Duration = Duration::from_millis(280);
 const SHOWN_MESSAGES: usize = 30;
 const PEOPLE: usize = 6;
@@ -70,7 +71,9 @@ pub struct QuickPanel {
     search: Entity<InputState>,
     scroll: ScrollHandle,
     focus_handle: FocusHandle,
-    timer: Option<Task<()>>,
+    hovered: bool,
+    hiding: Option<Task<()>>,
+    resizing: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -124,7 +127,10 @@ impl QuickPanel {
                 cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
                     match event {
                         InputEvent::PressEnter { .. } => this.send(window, cx),
-                        InputEvent::Change => this.mark_read(),
+                        InputEvent::Change => {
+                            this.mark_read();
+                            this.hide_later(window, cx);
+                        }
                         _ => {}
                     }
                 }),
@@ -133,7 +139,10 @@ impl QuickPanel {
                     window,
                     |this, _, event: &InputEvent, window, cx| match event {
                         InputEvent::PressEnter { .. } => this.open_found(window, cx),
-                        InputEvent::Change => cx.notify(),
+                        InputEvent::Change => {
+                            this.hide_later(window, cx);
+                            cx.notify();
+                        }
                         _ => {}
                     },
                 ),
@@ -163,7 +172,9 @@ impl QuickPanel {
             search,
             scroll: ScrollHandle::new(),
             focus_handle: cx.focus_handle(),
-            timer: None,
+            hovered: false,
+            hiding: None,
+            resizing: None,
             _subscriptions: subscriptions,
         };
         this.hide_later(window, cx);
@@ -173,8 +184,8 @@ impl QuickPanel {
     pub(super) fn show(&mut self, notice: Notice, window: &mut Window, cx: &mut Context<Self>) {
         if self.view == View::Peek {
             self.notice = notice;
-            self.hide_later(window, cx);
         }
+        self.hide_later(window, cx);
         cx.notify();
     }
 
@@ -202,10 +213,13 @@ impl QuickPanel {
     }
 
     fn hide_later(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.timer = Some(cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(PEEK_TIME).await;
-            let _ = this.update_in(cx, |this, window, _| {
-                if this.view == View::Peek {
+        self.hiding = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(IDLE_TIME).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let drafting = [&this.input, &this.search]
+                    .iter()
+                    .any(|field| !field.read(cx).value().is_empty());
+                if !this.hovered && !drafting {
                     this.close(window);
                 }
             });
@@ -218,7 +232,8 @@ impl QuickPanel {
     }
 
     fn switch(&mut self, view: View, window: &mut Window, cx: &mut Context<Self>) {
-        self.timer = None;
+        self.hide_later(window, cx);
+        self.resizing = None;
         self.grown_from = self.view.height();
         self.view = view;
         self.changes += 1;
@@ -227,7 +242,7 @@ impl QuickPanel {
             window.resize(size(WIDTH, height));
         } else {
             // The window shrinks once the glass has: a smaller window would cut the animation.
-            self.timer = Some(cx.spawn_in(window, async move |this, cx| {
+            self.resizing = Some(cx.spawn_in(window, async move |this, cx| {
                 cx.background_executor().timer(GROW).await;
                 let _ = this.update_in(cx, |this, window, _| {
                     window.resize(size(WIDTH, this.view.height()));
@@ -278,6 +293,7 @@ impl QuickPanel {
         }));
         self.input
             .update(cx, |state, cx| state.set_value("", window, cx));
+        self.hide_later(window, cx);
     }
 
     fn open_in_app(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -322,14 +338,12 @@ impl QuickPanel {
             .h(px(40.))
             .gap_1()
             .child(
-                round_button("panel-back")
-                    .size(px(30.))
-                    .text_color(white().opacity(0.8))
-                    .child(Icon::new(IconName::ChevronLeft).size_4())
-                    .on_click(cx.listener(|this, _, window, cx| {
+                header_button("panel-back", IconName::ChevronLeft).on_click(cx.listener(
+                    |this, _, window, cx| {
                         cx.stop_propagation();
                         this.open_people(window, cx);
-                    })),
+                    },
+                )),
             )
             .child(
                 div()
@@ -346,6 +360,14 @@ impl QuickPanel {
                         this.open_in_app(window, cx);
                     })),
             )
+            .child(self.close_button(cx))
+    }
+
+    fn close_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        header_button("panel-close", IconName::X).on_click(cx.listener(|this, _, window, cx| {
+            cx.stop_propagation();
+            this.close(window);
+        }))
     }
 
     fn render_peek(&self, cx: &mut Context<Self>) -> Div {
@@ -502,6 +524,7 @@ impl QuickPanel {
     }
 
     fn render_people(&self, cx: &mut Context<Self>) -> Div {
+        let close = self.close_button(cx).size(px(24.));
         let people = self.people(cx);
         let palette = Palette::of(cx);
         let cells = people.into_iter().map(|room| {
@@ -602,9 +625,11 @@ impl QuickPanel {
                     .on_click(cx.listener(|this, _, window, cx| this.open_found(window, cx))),
             );
         v_flex()
+            .relative()
             .size_full()
             .px_4()
             .pt_5()
+            .child(div().absolute().top(px(6.)).right(px(6.)).child(close))
             .child(
                 h_flex()
                     .flex_1()
@@ -662,6 +687,14 @@ fn round_button(id: &'static str) -> Stateful<Div> {
         .rounded_full()
 }
 
+fn header_button(id: &'static str, icon: IconName) -> Stateful<Div> {
+    round_button(id)
+        .size(px(30.))
+        .text_color(white().opacity(0.8))
+        .hover(|style| style.bg(white().opacity(0.10)))
+        .child(Icon::new(icon).size_4())
+}
+
 fn bubble(own: bool) -> Div {
     let fill = if own { accent() } else { white().opacity(0.08) };
     div()
@@ -694,8 +727,12 @@ impl Render for QuickPanel {
             .border_color(white().opacity(0.08))
             .overflow_hidden()
             .on_action(cx.listener(|this, _: &CancelCompose, window, _| this.close(window)))
+            .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
             .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
-                if *hovered && this.view == View::Peek {
+                this.hovered = *hovered;
+                if !hovered {
+                    this.hide_later(window, cx);
+                } else if this.view == View::Peek {
                     this.open_chat(this.notice.room_id.clone(), window, cx);
                 }
             }))
