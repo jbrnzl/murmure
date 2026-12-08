@@ -33,6 +33,12 @@ Murmure does not update itself yet. To get a newer version, download it again fr
 
 Messages as bubbles, with replies, reactions, edits, formatted text, pictures and files. Read receipts, typing notices and presence show who is around, and a divider marks where you stopped reading.
 
+To react, the bubble turns into a row of emoji, and the one you pick lands under the message.
+
+<p align="center">
+  <img src="docs/screens/reaction.gif" width="460" alt="A message turning into a row of emoji, then a heart landing under it">
+</p>
+
 ### Threads
 
 A reply chain opens on its own page, so a side discussion does not drown the conversation.
@@ -46,7 +52,7 @@ A reply chain opens on its own page, so a side discussion does not drown the con
 `⌘K` finds any conversation, or starts one from a Matrix address.
 
 <p align="center">
-  <img src="docs/screens/command.png" width="860" alt="The command layer listing conversations">
+  <img src="docs/screens/command.gif" width="600" alt="The command layer finding a conversation and opening it">
 </p>
 
 | Shortcut | Action |
@@ -63,13 +69,21 @@ A reply chain opens on its own page, so a side discussion does not drown the con
 A new message shows up in a small floating panel. Hover it to read the conversation and answer from there, or let it fade away.
 
 <p align="center">
-  <img src="docs/screens/quick-reply.png" width="340" alt="The floating quick reply panel">
+  <img src="docs/screens/quick-reply.gif" width="340" alt="The floating panel showing a new message, then a reply typed and sent from it">
+</p>
+
+### Muted conversations, out of the way
+
+Muted conversations fold into a pile at the top of the list. Flip the switch to spread them out again.
+
+<p align="center">
+  <img src="docs/screens/muted-pile.gif" width="300" alt="Muted conversations folding into a pile, then spreading out again">
 </p>
 
 ### And also
 
 - End-to-end encryption, with session verification by emoji or recovery key.
-- Spaces, favourites, and a pile that keeps muted conversations out of the way.
+- Spaces and favourites.
 - Notifications with a Dock badge, and a choice to hide message text in them.
 - Light and dark themes that follow the system.
 - Private read receipts and typing notices, if you prefer not to send them.
