@@ -25,6 +25,7 @@ use super::reading::{receipts, unread_divider};
 use super::search::FindInConversation;
 use super::shell::{AppShell, ToggleInfo};
 use super::thread::thread_chip;
+use super::video::{VideoFrame, video_tile};
 use super::widgets::{hint, hint_for, icon_button, with_presence};
 use crate::model::{Member, Message, Presence, Room, Row};
 use crate::theme::{HEADER_HEIGHT, Palette, SHEET_HEADER, SHEET_INSET, SHEET_RADIUS};
@@ -80,6 +81,7 @@ impl AppShell {
         let media = self.media.clone();
         let loading_older = self.loading_older;
         let reaction = self.reaction_frame(window, cx);
+        let video = self.video_frame();
         let found = self.found();
         let direct = room.direct;
         let timeline = if rows.is_empty() {
@@ -106,6 +108,7 @@ impl AppShell {
                         loading_older,
                         direct,
                         reaction: reaction.as_ref(),
+                        video: video.as_ref(),
                         found: found.as_ref(),
                     };
                     let content = render_row(row, state, &palette, &shell, &media, window, cx);
@@ -654,6 +657,7 @@ struct RowState<'a> {
     loading_older: bool,
     direct: bool,
     reaction: Option<&'a ReactionFrame>,
+    video: Option<&'a VideoFrame>,
     found: Option<&'a SharedString>,
 }
 
@@ -670,6 +674,7 @@ fn render_row(
         loading_older,
         direct,
         reaction,
+        video,
         found,
     } = state;
     match row {
@@ -721,6 +726,7 @@ fn render_row(
                 direct,
                 found: found == Some(key),
                 reaction: reaction.filter(|frame| frame.key == *key),
+                video: video.filter(|frame| frame.key == *key),
             };
             let chips = (!message.reactions.is_empty())
                 .then(|| reactions(key, message, shape.reaction, palette, shell, window, cx));
@@ -742,6 +748,7 @@ fn render_row(
                 ends_group: *ends_group,
                 direct,
                 reaction: None,
+                video: None,
                 found: items.iter().any(|(key, _)| found == Some(key)),
             };
             render_album(key, items, shape, palette, media, shell).into_any_element()
@@ -756,6 +763,7 @@ struct Shape<'a> {
     direct: bool,
     found: bool,
     reaction: Option<&'a ReactionFrame>,
+    video: Option<&'a VideoFrame>,
 }
 
 impl Shape<'_> {
@@ -796,6 +804,7 @@ fn bubble(message: &Message, palette: &Palette) -> Div {
 fn message_content(
     key: &SharedString,
     message: &Message,
+    playing: Option<&VideoFrame>,
     palette: &Palette,
     media: &Media,
     shell: &WeakEntity<AppShell>,
@@ -833,6 +842,14 @@ fn message_content(
                 this.child(bubble(message, palette).child(message.body.clone()))
             });
     }
+    if let Some(video) = &message.video {
+        return column
+            .children(reply.map(|reply| quote(reply, palette.text_muted).px_1()))
+            .child(video_tile(key, video, playing, media, palette, shell).my_1())
+            .when(video.captioned, |this| {
+                this.child(bubble(message, palette).child(message.body.clone()))
+            });
+    }
     if message.file {
         return column
             .children(reply.map(|reply| quote(reply, palette.text_muted).px_1()))
@@ -867,7 +884,7 @@ fn render_message(
     media: &Media,
     shell: &WeakEntity<AppShell>,
 ) -> Stateful<Div> {
-    let content = message_content(key, message, palette, media, shell)
+    let content = message_content(key, message, shape.video, palette, media, shell)
         .when(message.pending, |this| this.opacity(0.55));
     let content = match shape.reaction {
         Some(frame) => frame.picker(content, key, message, palette, shell),

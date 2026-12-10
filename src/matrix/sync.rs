@@ -29,12 +29,14 @@ use super::invites::{self, DirectInvites};
 use super::reading::{People, Unread};
 use super::{Event, MediaRequest, OLDER_BATCH, html};
 use crate::model::{
-    Attachment, ImagePreview, Member, Message, Quote, Reaction, Room, Row, Space, Thread, excerpt,
-    plain_text,
+    Attachment, ImagePreview, Member, Message, Quote, Reaction, Room, Row, Space, Thread, Video,
+    excerpt, plain_text,
 };
+use crate::player::Container;
 
 const ROOM_LIST_PAGE: usize = 10_000;
 const MAX_PREVIEW_SOURCE: u64 = 32 << 20;
+const MAX_VIDEO: u64 = 256 << 20;
 
 pub async fn watch_rooms(service: Arc<RoomListService>, events: UnboundedSender<Event>) {
     let room_list = match service.all_rooms().await {
@@ -421,6 +423,7 @@ fn timeline_rows(
                 reactions: reactions(event, own_user, people),
                 sender_avatar: sender_avatar(event),
                 preview: image_preview(event),
+                video: message.and_then(video),
                 attachment: message.and_then(attachment),
                 highlight: event.is_highlighted() && !event.is_own(),
                 readers: event_readers(event, event.sender(), own_user, people).collect(),
@@ -658,6 +661,33 @@ fn image_preview(event: &EventTimelineItem) -> Option<ImagePreview> {
         media: MediaRequest::preview(preview_source(image)?),
         size,
         captioned: image.caption().is_some(),
+    })
+}
+
+fn video(message: &TimelineMessage) -> Option<Video> {
+    let MessageType::Video(video) = message.msgtype() else {
+        return None;
+    };
+    let info = video.info.as_deref();
+    let mime = info.and_then(|info| info.mimetype.as_deref());
+    let container = Container::of(mime, video.filename())?;
+    // The whole video is held in memory while it plays.
+    if info.and_then(|info| info.size).map(u64::from) > Some(MAX_VIDEO) {
+        return None;
+    }
+    let size = info.and_then(|info| {
+        let width = u32::try_from(info.width?).ok()?;
+        let height = u32::try_from(info.height?).ok()?;
+        Some((width, height))
+    });
+    Some(Video {
+        container,
+        poster: info
+            .and_then(|info| info.thumbnail_source.clone())
+            .map(MediaRequest::preview),
+        size,
+        duration: info.and_then(|info| info.duration),
+        captioned: video.caption().is_some(),
     })
 }
 

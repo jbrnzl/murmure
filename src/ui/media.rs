@@ -13,7 +13,7 @@ use super::decode::{self, Fit, weight};
 use super::shell::AppShell;
 use super::widgets::{avatar_radius, monogram};
 use crate::matrix::{Command, Matrix, MediaKind, MediaRequest};
-use crate::model::ImagePreview;
+use crate::model::{ImagePreview, Message, Video};
 use crate::theme::Palette;
 
 const MAX_BYTES: usize = 64 << 20;
@@ -33,6 +33,7 @@ const TONE_SAMPLES: usize = 256;
 
 const PREVIEW_MAX_WIDTH: f32 = 360.;
 const PREVIEW_MAX_HEIGHT: f32 = 320.;
+pub(super) const PREVIEW_MAX_SIDE: f32 = PREVIEW_MAX_WIDTH.max(PREVIEW_MAX_HEIGHT);
 const PREVIEW_MIN_SIDE: f32 = 40.;
 const PREVIEW_RADIUS: Pixels = px(12.);
 
@@ -246,12 +247,20 @@ impl Media {
         Some(picture(image, width, height, palette).my_1())
     }
 
+    pub(super) fn poster(&self, video: &Video) -> Option<Arc<RenderImage>> {
+        let poster = video.poster.as_ref()?;
+        match self.lookup((poster.uri.clone(), MediaKind::Preview), || poster.clone()) {
+            Lookup::Ready(image) => Some(image),
+            Lookup::Loading | Lookup::Failed => None,
+        }
+    }
+
     pub(super) fn tile(&self, preview: &ImagePreview, side: Pixels, palette: &Palette) -> Div {
         picture(self.preview_image(preview), side, side, palette)
     }
 }
 
-fn picture(
+pub(super) fn picture(
     image: Option<Arc<RenderImage>>,
     width: Pixels,
     height: Pixels,
@@ -289,7 +298,7 @@ pub(super) fn release(image: Option<Arc<RenderImage>>, cx: &mut Context<AppShell
     }
 }
 
-fn preview_size(natural: Option<(u32, u32)>) -> (Pixels, Pixels) {
+pub(super) fn preview_size(natural: Option<(u32, u32)>) -> (Pixels, Pixels) {
     let Some((width, height)) = natural.filter(|(width, height)| *width > 0 && *height > 0) else {
         return (px(240.), px(180.));
     };
@@ -312,14 +321,15 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(bytes) = bytes else {
-            self.media_decoded(uri, kind, None, window, cx);
-            return;
-        };
         let fit = match kind {
             MediaKind::Avatar => AVATAR_FIT,
             MediaKind::Preview => PREVIEW_FIT,
             MediaKind::Full => super::viewer::FIT,
+            MediaKind::Video => return self.video_loaded(uri, bytes, window, cx),
+        };
+        let Some(bytes) = bytes else {
+            self.media_decoded(uri, kind, None, window, cx);
+            return;
         };
         let decoded = cx.background_spawn(decode::render(bytes, fit, cx.svg_renderer()));
         cx.spawn_in(window, async move |this, cx| {
@@ -349,18 +359,26 @@ impl AppShell {
             return;
         }
         // A preview changes height when its size was unknown or it falls back to the file chip.
+        self.remeasure(cx, |_, message| {
+            let preview = message.preview.as_ref().map(|preview| &preview.media);
+            let poster = message
+                .video
+                .as_ref()
+                .and_then(|video| video.poster.as_ref());
+            preview.or(poster).is_some_and(|media| media.uri == uri)
+        });
+    }
+
+    pub(super) fn remeasure(
+        &mut self,
+        cx: &mut Context<Self>,
+        changed: impl Fn(&SharedString, &Message) -> bool,
+    ) {
         let rows: Vec<_> = self
             .rows
             .iter()
             .enumerate()
-            .filter(|(_, row)| {
-                row.messages().any(|(_, message)| {
-                    message
-                        .preview
-                        .as_ref()
-                        .is_some_and(|preview| preview.media.uri == uri)
-                })
-            })
+            .filter(|(_, row)| row.messages().any(|(key, message)| changed(key, message)))
             .map(|(index, _)| index)
             .collect();
         self.scroller.update(cx, |state, cx| {

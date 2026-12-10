@@ -2,6 +2,7 @@ mod flavor;
 mod matrix;
 mod model;
 mod notify;
+mod player;
 mod prefs;
 mod theme;
 mod ui;

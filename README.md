@@ -33,7 +33,7 @@ Murmure does not update itself yet. To get a newer version, download it again fr
 
 ### Conversations
 
-Messages as bubbles, with replies, reactions, edits, formatted text, pictures and files. Read receipts, typing notices and presence show who is around, and a divider marks where you stopped reading.
+Messages as bubbles, with replies, reactions, edits, formatted text, pictures and files. A video plays where it stands, in the conversation. Read receipts, typing notices and presence show who is around, and a divider marks where you stopped reading.
 
 <p align="center">
   <picture>

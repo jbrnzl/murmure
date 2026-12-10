@@ -1,8 +1,10 @@
 use std::collections::HashSet;
+use std::time::Duration;
 
 use gpui_kit::SharedString;
 
 use crate::matrix::{MediaRequest, MessageId};
+use crate::player::Container;
 
 #[derive(Clone, Copy, Default, PartialEq)]
 pub enum Trust {
@@ -78,6 +80,15 @@ pub struct ImagePreview {
 }
 
 #[derive(Clone)]
+pub struct Video {
+    pub container: Container,
+    pub poster: Option<MediaRequest>,
+    pub size: Option<(u32, u32)>,
+    pub duration: Option<Duration>,
+    pub captioned: bool,
+}
+
+#[derive(Clone)]
 pub struct Attachment {
     pub media: MediaRequest,
     pub name: SharedString,
@@ -124,6 +135,7 @@ pub struct Message {
     pub reactions: Vec<Reaction>,
     pub sender_avatar: Option<SharedString>,
     pub preview: Option<ImagePreview>,
+    pub video: Option<Video>,
     pub attachment: Option<Attachment>,
     pub highlight: bool,
     pub readers: Vec<Member>,

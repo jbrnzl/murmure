@@ -30,6 +30,7 @@ pub enum MediaKind {
     Avatar,
     Preview,
     Full,
+    Video,
 }
 
 #[derive(Clone)]
@@ -54,6 +55,13 @@ impl MediaRequest {
 
     pub fn full(source: MediaSource) -> Self {
         Self::new(source, MediaKind::Full)
+    }
+
+    pub fn video(&self) -> Self {
+        Self {
+            kind: MediaKind::Video,
+            ..self.clone()
+        }
     }
 
     fn new(source: MediaSource, kind: MediaKind) -> Self {

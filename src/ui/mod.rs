@@ -22,6 +22,7 @@ mod staged;
 mod thread;
 mod toast;
 mod verify;
+mod video;
 mod viewer;
 mod widgets;
 

@@ -30,6 +30,7 @@ use super::staged::Staged;
 use super::thread::ThreadView;
 use super::toast::Toast;
 use super::verify::VerifyUi;
+use super::video::Playback;
 use super::viewer::Viewer;
 
 use crate::flavor;
@@ -112,6 +113,7 @@ pub struct AppShell {
     pub(super) reacting: Option<Reacting>,
     pub(super) staged: Vec<Staged>,
     pub(super) viewer: Option<Viewer>,
+    pub(super) video: Option<Playback>,
     pub(super) typing: Typing,
     pub(super) suggest: Option<Suggest>,
     pub(super) suggest_dismissed: Option<usize>,
@@ -278,6 +280,7 @@ impl AppShell {
             reacting: None,
             staged: Vec::new(),
             viewer: None,
+            video: None,
             typing: Typing::default(),
             suggest: None,
             suggest_dismissed: None,
@@ -680,6 +683,7 @@ impl AppShell {
         self.close_typing();
         self.drop_compose(cx);
         self.close_viewer(cx);
+        self.stop_video(cx);
         self.scroller.update(cx, |state, cx| state.reset(0, cx));
     }
 

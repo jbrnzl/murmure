@@ -35,6 +35,7 @@ impl AppShell {
         }
         self.stash_draft(cx);
         self.close_search(cx);
+        self.stop_video(cx);
         let (top, at_end) = {
             let scroller = self.scroller.read(cx);
             (scroller.logical_scroll_top(), scroller.is_following_tail())
@@ -63,6 +64,7 @@ impl AppShell {
         }
         self.stash_draft(cx);
         self.close_search(cx);
+        self.stop_video(cx);
         let Some(thread) = self.thread.take() else {
             return;
         };

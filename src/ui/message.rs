@@ -36,6 +36,7 @@ pub(super) enum MessageAction {
     Edit,
     Delete,
     View,
+    Play,
     Save,
 }
 
@@ -122,6 +123,7 @@ impl AppShell {
             }
             MessageAction::Delete => self.confirm_delete(message.id, window, cx),
             MessageAction::View => self.open_viewer(&message, window, cx),
+            MessageAction::Play => self.toggle_video(key, &message, cx),
             MessageAction::Save => {
                 if let Some(attachment) = &message.attachment {
                     self.save_attachment(attachment, cx);
