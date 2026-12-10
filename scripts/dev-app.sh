@@ -11,7 +11,7 @@ APP="target/debug/Murmure Dev.app"
 
 cargo build
 pkill -f "$APP/Contents/MacOS/murmure" || true
-make_bundle target/debug/murmure "$APP" dev.murmure.app "Murmure Dev"
+make_bundle target/debug/murmure "$APP" dev.murmure.app "Murmure Dev" MurmureDev
 codesign --force --sign - "$APP"
 # Without saved window state, a crash never leaves a "reopen windows?" dialog for the next launch.
 mkdir -p .dev

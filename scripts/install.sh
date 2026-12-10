@@ -16,7 +16,7 @@ IDENTITY="Developer ID Application: Johann Bournazel (8U28828DZ7)"
 
 cargo build --release --features prod
 rm -rf "$STAGED"
-make_bundle target/release/murmure "$STAGED" app.murmure.Murmure Murmure
+make_bundle target/release/murmure "$STAGED" app.murmure.Murmure Murmure Murmure
 # A fixed identity lets the keychain treat every build as the same app. The hardened
 # runtime keeps other processes from attaching to the app or injecting code into it.
 codesign --force --options runtime --timestamp=none --sign "$IDENTITY" "$STAGED"

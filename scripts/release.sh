@@ -24,7 +24,7 @@ fi
 
 cargo build --release --features prod
 rm -rf "$(dirname "$APP")"
-make_bundle target/release/murmure "$APP" app.murmure.Murmure Murmure
+make_bundle target/release/murmure "$APP" app.murmure.Murmure Murmure Murmure
 codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"
 
 ln -s /Applications "$(dirname "$APP")/Applications"
