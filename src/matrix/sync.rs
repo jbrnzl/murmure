@@ -26,7 +26,7 @@ use matrix_sdk_ui::timeline::{
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::invites::{self, DirectInvites};
-use super::reading::{Readers, Unread};
+use super::reading::{People, Unread};
 use super::{Event, MediaRequest, OLDER_BATCH, html};
 use crate::model::{
     Attachment, ImagePreview, Member, Message, Quote, Reaction, Room, Row, Space, Thread, excerpt,
@@ -266,19 +266,19 @@ pub async fn watch_timeline(
     let own_user = timeline.room().own_user_id().to_owned();
     let threaded = timeline.is_threaded();
     let mut quotes_requested = HashSet::new();
-    let mut readers = Readers::default();
+    let mut people = People::default();
     let (mut items, stream) = timeline.subscribe().await;
     pin_mut!(stream);
     let mut stalled = false;
     loop {
-        let rows = timeline_rows(&items, &own_user, &readers, &mut unread, threaded);
+        let rows = timeline_rows(&items, &own_user, &people, &mut unread, threaded);
         // A window that holds only reactions has no row, so the search for one goes on unasked.
         let seeking = !stalled && matches!(rows.as_slice(), [Row::LoadOlder]);
         if !seeking && events.send(event(rows)).is_err() {
             break;
         }
         // Rows go out first with the names at hand, so a large room does not open late.
-        if readers.resolve(timeline.room(), &items).await {
+        if people.resolve(timeline.room(), &items).await {
             continue;
         }
         fetch_quotes(&timeline, &items, &mut quotes_requested);
@@ -337,7 +337,7 @@ fn fetch_quotes(
 fn timeline_rows(
     items: &Vector<Arc<TimelineItem>>,
     own_user: &UserId,
-    readers: &Readers,
+    people: &People,
     unread: &mut Unread,
     threaded: bool,
 ) -> Vec<Row> {
@@ -372,7 +372,7 @@ fn timeline_rows(
             {
                 message
                     .readers
-                    .extend(event_readers(event, author, own_user, readers));
+                    .extend(event_readers(event, author, own_user, people));
             }
             continue;
         };
@@ -418,12 +418,12 @@ fn timeline_rows(
                 reply: quote(content),
                 thread: thread(content).filter(|_| !threaded),
                 can_thread: !threaded && message.is_some() && event.can_be_replied_to(),
-                reactions: reactions(event, own_user),
+                reactions: reactions(event, own_user, people),
                 sender_avatar: sender_avatar(event),
                 preview: image_preview(event),
                 attachment: message.and_then(attachment),
                 highlight: event.is_highlighted() && !event.is_own(),
-                readers: event_readers(event, event.sender(), own_user, readers).collect(),
+                readers: event_readers(event, event.sender(), own_user, people).collect(),
             }),
         });
     }
@@ -604,13 +604,22 @@ fn thread(content: &MsgLikeContent) -> Option<Thread> {
     })
 }
 
-fn reactions(event: &EventTimelineItem, own_user: &UserId) -> Vec<Reaction> {
+fn reactions(event: &EventTimelineItem, own_user: &UserId, people: &People) -> Vec<Reaction> {
     event
         .reactions()
         .iter()
         .map(|(key, senders)| Reaction {
             key: key.clone().into(),
-            count: senders.len(),
+            senders: senders
+                .keys()
+                .map(|user| {
+                    if user == own_user {
+                        "You".into()
+                    } else {
+                        people.member(user).name
+                    }
+                })
+                .collect(),
             own: senders.contains_key(own_user),
         })
         .collect()
@@ -620,13 +629,13 @@ fn event_readers(
     event: &EventTimelineItem,
     author: &UserId,
     own_user: &UserId,
-    readers: &Readers,
+    people: &People,
 ) -> impl Iterator<Item = Member> {
     event
         .read_receipts()
         .keys()
         .filter(move |user| *user != author && *user != own_user)
-        .map(|user| readers.member(user))
+        .map(|user| people.member(user))
 }
 
 fn image_preview(event: &EventTimelineItem) -> Option<ImagePreview> {

@@ -42,7 +42,7 @@ Messages as bubbles, with replies, reactions, edits, formatted text, pictures an
   </picture>
 </p>
 
-To react, the bubble turns into a row of emoji, and the one you pick lands under the message.
+To react, the bubble turns into a row of emoji, and the one you pick lands under the message. Hovering a reaction shows who left it.
 
 <p align="center">
   <img src="docs/screens/reaction.gif" width="460" alt="A message turning into a row of emoji, then a heart landing under it">

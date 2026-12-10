@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::assets::IconName;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, h_flex};
 use gpui_kit::{
     AnimationExt as _, App, Bounds, BoxShadow, Context, Div, ElementId, FontWeight, Hsla, Pixels,
@@ -17,7 +18,7 @@ use super::gesture::{self, Face, LINE};
 use super::message::{MessageAction, act, is_actionable, more_reactions};
 use super::motion::{BOUNCE, roll};
 use super::shell::AppShell;
-use super::widgets::{hint, icon_button};
+use super::widgets::{hint, icon_button, name_list};
 use crate::model::Message;
 use crate::theme::Palette;
 
@@ -622,9 +623,9 @@ pub(super) fn reactions(
         .map(|(index, reaction)| {
             let aimed = aimed == Some(index);
             let count = if aimed && !landed {
-                reaction.count.saturating_sub(1)
+                reaction.senders.len().saturating_sub(1)
             } else {
-                reaction.count
+                reaction.senders.len()
             };
             let face = if emojis::get(&reaction.key).is_some() {
                 gesture::face_of(&reaction.key, cheer.filter(|_| aimed), px(CHIP_GLYPH), text)
@@ -636,6 +637,7 @@ pub(super) fn reactions(
                     .child(reaction.key.clone())
             };
             let counter = ElementId::Name(format!("{key} {}", reaction.key).into());
+            let names = SharedString::from(name_list(reaction.senders.iter()));
             h_flex()
                 .id(("reaction", index))
                 .flex_shrink_0()
@@ -652,6 +654,7 @@ pub(super) fn reactions(
                     transparent_black()
                 })
                 .hover(|style| style.bg(selected))
+                .tooltip(move |window, cx| Tooltip::new(names.clone()).build(window, cx))
                 .on_click(act(shell, key, MessageAction::React(reaction.key.clone())))
                 .child(
                     h_flex()

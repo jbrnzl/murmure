@@ -113,21 +113,25 @@ async fn stored_receipt(room: &SdkRoom) -> Option<OwnedEventId> {
 }
 
 #[derive(Default)]
-pub struct Readers(HashMap<OwnedUserId, Member>);
+pub struct People(HashMap<OwnedUserId, Member>);
 
-impl Readers {
+impl People {
     pub fn member(&self, user: &UserId) -> Member {
         self.0.get(user).cloned().unwrap_or_else(|| unknown(user))
     }
 
-    /// Returns whether a reader was looked up, which calls for new rows.
+    /// Returns whether someone was looked up, which calls for new rows.
     pub async fn resolve(&mut self, room: &SdkRoom, items: &Vector<Arc<TimelineItem>>) -> bool {
         let mut resolved = false;
         for item in items {
             let Some(event) = item.as_event() else {
                 continue;
             };
-            for user in event.read_receipts().keys() {
+            let reactors = event
+                .reactions()
+                .values()
+                .flat_map(|senders| senders.keys());
+            for user in event.read_receipts().keys().chain(reactors) {
                 if self.0.contains_key(user) {
                     continue;
                 }

@@ -99,7 +99,7 @@ pub struct Thread {
 #[derive(Clone)]
 pub struct Reaction {
     pub key: SharedString,
-    pub count: usize,
+    pub senders: Vec<SharedString>,
     pub own: bool,
 }
 

@@ -10,12 +10,12 @@ use gpui_kit::{
 
 use super::media::Media;
 use super::shell::AppShell;
+use super::widgets::name_list;
 use crate::matrix::Command;
 use crate::model::{Member, Row};
 use crate::theme::Palette;
 
 const SHOWN_READERS: usize = 3;
-const NAMED_READERS: usize = 12;
 const TYPING_FADE: Duration = Duration::from_millis(180);
 const TYPING_PULSE: Duration = Duration::from_millis(1200);
 const TYPING_HEIGHT: Pixels = px(28.);
@@ -203,16 +203,9 @@ pub(super) fn receipts(readers: &[Member], media: &Media, palette: &Palette) -> 
 }
 
 fn reader_names(readers: &[Member]) -> SharedString {
-    let mut names = String::from("Read by ");
-    for (index, reader) in readers.iter().take(NAMED_READERS).enumerate() {
-        if index > 0 {
-            names.push_str(", ");
-        }
-        names.push_str(&reader.name);
-    }
-    let more = readers.len().saturating_sub(NAMED_READERS);
-    if more > 0 {
-        names.push_str(&format!(" and {more} more"));
-    }
-    names.into()
+    format!(
+        "Read by {}",
+        name_list(readers.iter().map(|reader| &reader.name))
+    )
+    .into()
 }

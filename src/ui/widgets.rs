@@ -47,6 +47,17 @@ pub fn hint_for(
     move |window, cx| Tooltip::new(label).action(&action, None).build(window, cx)
 }
 
+const NAMED: usize = 12;
+
+pub fn name_list<'a>(names: impl ExactSizeIterator<Item = &'a SharedString>) -> String {
+    let more = names.len().saturating_sub(NAMED);
+    let shown: Vec<&str> = names.take(NAMED).map(AsRef::as_ref).collect();
+    match more {
+        0 => shown.join(", "),
+        _ => format!("{} and {more} more", shown.join(", ")),
+    }
+}
+
 pub fn shortcut(key: &str) -> String {
     if cfg!(target_os = "macos") {
         format!("⌘{key}")
@@ -231,4 +242,16 @@ pub fn monogram(name: &str, size: Pixels, radius: Pixels) -> Div {
         .text_size(size * 0.42)
         .font_weight(FontWeight::SEMIBOLD)
         .child(initial)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SharedString, name_list};
+
+    #[test]
+    fn lists_names_and_counts_the_rest() {
+        let names: Vec<SharedString> = (1..=14).map(|n| format!("P{n}").into()).collect();
+        assert_eq!(name_list(names[..2].iter()), "P1, P2");
+        assert!(name_list(names.iter()).ends_with("P12 and 2 more"));
+    }
 }
