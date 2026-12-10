@@ -3,6 +3,8 @@
 # make_bundle <binary> <app path> <bundle id> <name> <icon in assets/>
 make_bundle() {
   local binary=$1 app=$2 id=$3 name=$4 icon=$5
+  local version
+  version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
   mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
   cp "$binary" "$app/Contents/MacOS/murmure"
   cp "assets/$icon.icns" "$app/Contents/Resources/AppIcon.icns"
@@ -21,7 +23,7 @@ make_bundle() {
   <key>CFBundleExecutable</key><string>murmure</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.0</string>
+  <key>CFBundleShortVersionString</key><string>$version</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>LSMinimumSystemVersion</key><string>12.0</string>
 </dict>
