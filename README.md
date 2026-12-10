@@ -1,4 +1,9 @@
-<p align="center"><img src="docs/icon.png" width="128" alt=""></p>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/icon-dark.png">
+    <img src="docs/icon-light.png" width="128" alt="">
+  </picture>
+</p>
 
 <h1 align="center">Murmure</h1>
 

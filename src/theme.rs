@@ -1,6 +1,7 @@
 use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode, ThemeToken};
 use gpui_kit::{App, Hsla, Pixels, Window, black, px, rgb, transparent_black, white};
 
+use crate::notify;
 use crate::prefs::Appearance;
 
 pub const SIDEBAR_DEFAULT_WIDTH: f32 = 320.;
@@ -133,6 +134,7 @@ pub fn sync(appearance: Appearance, window: &mut Window, cx: &mut App) {
         Appearance::Light => Theme::change(ThemeMode::Light, Some(window), cx),
         Appearance::System => Theme::sync_system_appearance(Some(window), cx),
     }
+    notify::set_icon(!cx.theme().is_dark());
 
     let palette = Palette::of(cx);
     Theme::update(cx, |theme| {

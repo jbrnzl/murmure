@@ -6,6 +6,10 @@ make_bundle() {
   mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
   cp "$binary" "$app/Contents/MacOS/murmure"
   cp "assets/$icon.icns" "$app/Contents/Resources/AppIcon.icns"
+  # The app shows this one in the Dock while its theme is light.
+  if [ -e "assets/${icon}Light.icns" ]; then
+    cp "assets/${icon}Light.icns" "$app/Contents/Resources/AppIconLight.icns"
+  fi
   cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

@@ -7,7 +7,7 @@ mod platform {
     use objc2::MainThreadMarker;
     use objc2::rc::autoreleasepool;
     use objc2::runtime::Bool;
-    use objc2_app_kit::NSApplication;
+    use objc2_app_kit::{NSApplication, NSImage};
     use objc2_foundation::{NSBundle, NSError, NSString};
     use objc2_user_notifications::{UNAuthorizationOptions, UNUserNotificationCenter};
     use tokio::sync::oneshot;
@@ -26,6 +26,19 @@ mod platform {
         NSApplication::sharedApplication(main_thread)
             .dockTile()
             .setBadgeLabel(label.as_deref());
+    }
+
+    /// The bundle's own icon is the dark one; a bundle without a light one keeps it.
+    pub fn set_icon(light: bool) {
+        let Some(main_thread) = MainThreadMarker::new() else {
+            return;
+        };
+        let image = light
+            .then(|| NSImage::imageNamed(&NSString::from_str("AppIconLight")))
+            .flatten();
+        unsafe {
+            NSApplication::sharedApplication(main_thread).setApplicationIconImage(image.as_deref())
+        };
     }
 
     /// Answers whether notifications are allowed; macOS asks the user while that is undecided.
@@ -71,6 +84,8 @@ mod platform {
 
     pub fn set_badge(_count: usize) {}
 
+    pub fn set_icon(_light: bool) {}
+
     pub fn authorize() -> Option<oneshot::Receiver<bool>> {
         None
     }
@@ -80,4 +95,4 @@ mod platform {
     }
 }
 
-pub use platform::{authorize, set_badge, settings_url};
+pub use platform::{authorize, set_badge, set_icon, settings_url};

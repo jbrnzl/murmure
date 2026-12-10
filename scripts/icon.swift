@@ -6,11 +6,13 @@ struct Look {
     let name: String
     let top: Int, bottom: Int, from: Int, to: Int
     let edge: CGFloat
+    var grid = false
 }
 
 let looks = [
     Look(name: "Murmure", top: 0x26252A, bottom: 0x151417, from: 0xF2EFE7, to: 0xD9774F, edge: 0.10),
-    Look(name: "MurmureDev", top: 0xFBFAF6, bottom: 0xF2EFE7, from: 0x151417, to: 0xC4623F, edge: -0.07),
+    Look(name: "MurmureLight", top: 0xFBFAF6, bottom: 0xF2EFE7, from: 0x151417, to: 0xC4623F, edge: -0.07),
+    Look(name: "MurmureDev", top: 0x4D68FF, bottom: 0x2033D0, from: 0xFFFFFF, to: 0xFFFFFF, edge: 0.16, grid: true),
 ]
 
 let space = CGColorSpace(name: CGColorSpace.sRGB)!
@@ -91,6 +93,17 @@ func draw(_ look: Look, _ pixels: Int) -> Data {
     ctx.clip()
     let fill = CGGradient(colorsSpace: space, colors: [color(look.top), color(look.bottom)] as CFArray, locations: [0, 1])!
     ctx.drawLinearGradient(fill, start: at(0.5, 0), end: at(0.5, 1), options: [])
+    if look.grid && pixels >= 64 {
+        ctx.setStrokeColor(color(0xFFFFFF, 0.16))
+        ctx.setLineWidth(pixels >= 256 ? 3 : 6)
+        for i in 1..<8 {
+            ctx.move(to: at(Double(i) / 8, 0))
+            ctx.addLine(to: at(Double(i) / 8, 1))
+            ctx.move(to: at(0, Double(i) / 8))
+            ctx.addLine(to: at(1, Double(i) / 8))
+        }
+        ctx.strokePath()
+    }
     let (points, width) = mark(pixels)
     ctx.addPath(curve(points))
     ctx.setLineWidth(824 * width)
@@ -126,4 +139,5 @@ for look in looks {
     pack.waitUntilExit()
     try? files.removeItem(at: set)
 }
-try! draw(looks[0], 512).write(to: assets.appendingPathComponent("../docs/icon.png"))
+try! draw(looks[0], 512).write(to: assets.appendingPathComponent("../docs/icon-dark.png"))
+try! draw(looks[1], 512).write(to: assets.appendingPathComponent("../docs/icon-light.png"))
