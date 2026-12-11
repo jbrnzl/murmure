@@ -1021,6 +1021,8 @@ impl AppShell {
         let active = self.active_space == id;
         let name: SharedString =
             space.map_or("All conversations".into(), |space| space.name.clone());
+        let glyph = if active { palette.on_ink } else { palette.text };
+        let hover = palette.hover;
         let button = div()
             .id(ElementId::from(id.clone().unwrap_or("all-spaces".into())))
             .relative()
@@ -1030,9 +1032,7 @@ impl AppShell {
             .justify_center()
             .size(DOCK_BUTTON)
             .rounded_full()
-            .when(!active, |this| {
-                this.opacity(0.5).hover(|style| style.opacity(1.))
-            })
+            .when(!active, |this| this.hover(|style| style.bg(hover)))
             .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
             .on_click(cx.listener(move |this, _, _, cx| this.select_space(id.clone(), cx)));
 
@@ -1040,13 +1040,9 @@ impl AppShell {
             Some(space) => button.child(
                 self.media
                     .avatar(space.avatar.as_ref(), &space.name, px(30.), true)
-                    .when(active, |this| this.text_color(palette.on_ink)),
+                    .text_color(glyph),
             ),
-            None => button.child(
-                Icon::new(IconName::House)
-                    .size(px(19.))
-                    .text_color(if active { palette.on_ink } else { palette.text }),
-            ),
+            None => button.child(Icon::new(IconName::House).size(px(19.)).text_color(glyph)),
         }
     }
 }
