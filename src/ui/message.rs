@@ -3,19 +3,19 @@ use std::time::Duration;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::ButtonVariant;
 use gpui_kit::component::input::Position;
-use gpui_kit::component::menu::{ContextMenu, ContextMenuExt, PopupMenuItem};
+use gpui_kit::component::menu::{ContextMenu, ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_kit::component::text::TextView;
 use gpui_kit::component::{Icon, WindowExt as _, h_flex};
 use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, App, BoxShadow, ClickEvent, ClipboardItem, Context,
-    Div, FontWeight, Hsla, MouseButton, Pixels, SharedString, Stateful, WeakEntity, Window,
-    actions, black, div, ease_out_quint, prelude::*, px,
+    DismissEvent, Div, FontWeight, Hsla, MouseButton, Pixels, SharedString, Stateful, WeakEntity,
+    Window, actions, black, div, ease_out_quint, prelude::*, px,
 };
 
 use super::composer::EmojiTarget;
 use super::reaction::QUICK_REACTIONS;
 use super::shell::AppShell;
-use super::widgets::{hint, icon_button};
+use super::widgets::{MENU_ROW, hint, icon_button, menu_danger, menu_item};
 use crate::matrix::{Command, MessageId, Outgoing, is_user_link};
 use crate::model::{Message, Quote, Row};
 use crate::theme::Palette;
@@ -450,12 +450,13 @@ pub(super) fn message_menu(
         !message.file,
         message.attachment.is_some(),
     );
-    row.context_menu(move |menu, window, cx| {
+    row.context_menu(move |menu, _, cx| {
         let item = |label: &'static str, icon: IconName, action| {
-            PopupMenuItem::new(label)
-                .icon(icon)
-                .on_click(act(&shell, &key, action))
+            menu_item(label, icon).on_click(act(&shell, &key, action))
         };
+        let menu = menu
+            .item(quick_reactions(&shell, &key, cx.weak_entity()))
+            .separator();
         let menu = if can_reply {
             menu.item(item("Reply", IconName::Reply, MessageAction::Reply))
         } else {
@@ -467,24 +468,6 @@ pub(super) fn message_menu(
         } else {
             menu
         };
-        let menu = menu.submenu_with_icon(
-            Some(Icon::new(IconName::FaceSlightlySmilingPlus)),
-            "React",
-            window,
-            cx,
-            {
-                let (shell, key) = (shell.clone(), key.clone());
-                move |menu, _, _| {
-                    QUICK_REACTIONS
-                        .iter()
-                        .fold(menu, |menu, emoji| {
-                            let react = MessageAction::React((*emoji).into());
-                            menu.item(PopupMenuItem::new(*emoji).on_click(act(&shell, &key, react)))
-                        })
-                        .item(PopupMenuItem::new("More…").on_click(more_reactions(&shell, &key)))
-                }
-            },
-        );
         let menu = if copyable {
             menu.item(item("Copy text", IconName::Copy, MessageAction::Copy))
         } else {
@@ -501,10 +484,59 @@ pub(super) fn message_menu(
             menu
         };
         if own {
+            let delete = act(&shell, &key, MessageAction::Delete);
             menu.separator()
-                .item(item("Delete…", IconName::Trash, MessageAction::Delete).danger())
+                .item(menu_danger("Delete…", IconName::Trash).on_click(delete))
         } else {
             menu
         }
     })
+}
+
+fn quick_reactions(
+    shell: &WeakEntity<AppShell>,
+    key: &SharedString,
+    menu: WeakEntity<PopupMenu>,
+) -> PopupMenuItem {
+    const CELL: Pixels = px(30.);
+    let (shell, key) = (shell.clone(), key.clone());
+    PopupMenuItem::element(move |_, cx| {
+        let palette = Palette::of(cx);
+        let cell = |index: usize| {
+            div()
+                .id(index)
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(CELL)
+                .rounded(px(8.))
+                .cursor_pointer()
+                .hover(|style| style.bg(palette.selected))
+        };
+        let reactions = QUICK_REACTIONS.iter().enumerate().map(|(index, emoji)| {
+            let react = act(&shell, &key, MessageAction::React((*emoji).into()));
+            let (shell, menu) = (shell.clone(), menu.clone());
+            cell(index)
+                .text_size(px(18.))
+                .child(*emoji)
+                .on_click(move |event, window, cx| {
+                    react(event, window, cx);
+                    let _ = shell.update(cx, |this, cx| this.focus_conversation(window, cx));
+                    let _ = menu.update(cx, |_, cx| cx.emit(DismissEvent));
+                })
+        });
+        let more = more_reactions(&shell, &key);
+        let menu = menu.clone();
+        h_flex().h(MENU_ROW).ml(px(-6.)).children(reactions).child(
+            cell(QUICK_REACTIONS.len())
+                .text_color(palette.text_muted)
+                .child(Icon::new(IconName::Plus).size(px(16.)))
+                .on_click(move |event, window, cx| {
+                    more(event, window, cx);
+                    let _ = menu.update(cx, |_, cx| cx.emit(DismissEvent));
+                }),
+        )
+    })
+    .accessibility_label("React")
+    .disabled(true)
 }

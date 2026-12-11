@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::menu::{ContextMenu, ContextMenuExt, DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::{ContextMenu, ContextMenuExt, DropdownMenu as _};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, InteractiveElementExt as _, h_flex, v_flex};
 use gpui_kit::{
@@ -14,8 +14,8 @@ use gpui_kit::{
 use super::motion::{BOUNCE, DRIFT, SNAP, rise, roll};
 use super::shell::{AppShell, NewConversation, OpenSettings, RoomAction, ToggleSidebar};
 use super::widgets::{
-    ROW_HEIGHT, ROW_RADIUS, hint_for, icon_button, list_row, list_row_text, shade, shortcut,
-    soft_shadow, with_presence,
+    ROW_HEIGHT, ROW_RADIUS, hint_for, icon_button, list_row, list_row_text, menu_danger,
+    menu_heading, menu_item, shade, shortcut, soft_shadow, with_presence,
 };
 use crate::model::{Room, Space, Trust};
 use crate::theme::{HEADER_HEIGHT, Palette, SIDEBAR_DEFAULT_WIDTH};
@@ -438,13 +438,16 @@ impl AppShell {
         element.context_menu(move |menu, _, _| {
             let item = |label: &'static str, icon: IconName, action: RoomAction| {
                 let (shell, room_id) = (shell.clone(), room_id.clone());
-                PopupMenuItem::new(label)
-                    .icon(icon)
-                    .on_click(move |_, window, cx| {
-                        let _ = shell.update(cx, |this, cx| {
-                            this.run_room_action(&room_id, action, window, cx)
-                        });
-                    })
+                let item = if matches!(action, RoomAction::Leave) {
+                    menu_danger(label, icon)
+                } else {
+                    menu_item(label, icon)
+                };
+                item.on_click(move |_, window, cx| {
+                    let _ = shell.update(cx, |this, cx| {
+                        this.run_room_action(&room_id, action, window, cx)
+                    });
+                })
             };
             menu.when(unread, |menu| {
                 menu.item(item(
@@ -473,7 +476,11 @@ impl AppShell {
             })
             .item(item("Copy link", IconName::Link, RoomAction::CopyLink))
             .separator()
-            .item(item("Leave conversation…", IconName::LogOut, RoomAction::Leave).danger())
+            .item(item(
+                "Leave conversation…",
+                IconName::LogOut,
+                RoomAction::Leave,
+            ))
         })
     }
 
@@ -946,27 +953,20 @@ impl AppShell {
             .child(self.media.avatar(picture, &name, px(28.), true))
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
                 let (shell, settings) = (shell.clone(), shell.clone());
-                menu.label(name.clone())
-                    .label(user_id.clone())
+                menu.item(menu_heading(name.clone(), user_id.clone()))
                     .separator()
-                    .item(
-                        PopupMenuItem::new("Settings…")
-                            .icon(IconName::Settings)
-                            .on_click(move |_, window, cx| {
-                                let _ = settings.update(cx, |this, cx| {
-                                    this.open_settings(&OpenSettings, window, cx)
-                                });
-                            }),
-                    )
-                    .item(
-                        PopupMenuItem::new("Sign out…")
-                            .icon(IconName::LogOut)
-                            .danger()
-                            .on_click(move |_, window, cx| {
-                                let _ =
-                                    shell.update(cx, |this, cx| this.confirm_sign_out(window, cx));
-                            }),
-                    )
+                    .item(menu_item("Settings…", IconName::Settings).on_click(
+                        move |_, window, cx| {
+                            let _ = settings.update(cx, |this, cx| {
+                                this.open_settings(&OpenSettings, window, cx)
+                            });
+                        },
+                    ))
+                    .item(menu_danger("Sign out…", IconName::LogOut).on_click(
+                        move |_, window, cx| {
+                            let _ = shell.update(cx, |this, cx| this.confirm_sign_out(window, cx));
+                        },
+                    ))
             })
     }
 

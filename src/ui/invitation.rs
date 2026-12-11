@@ -2,12 +2,12 @@ use std::collections::HashMap;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::menu::{ContextMenu, ContextMenuExt, PopupMenuItem};
+use gpui_kit::component::menu::{ContextMenu, ContextMenuExt};
 use gpui_kit::component::{Disableable as _, h_flex, v_flex};
 use gpui_kit::{Context, Div, ElementId, FontWeight, SharedString, Stateful, div, prelude::*, px};
 
 use super::shell::AppShell;
-use super::widgets::{avatar, list_row, list_row_text, tag};
+use super::widgets::{avatar, list_row, list_row_text, menu_item, tag};
 use crate::matrix::Command;
 use crate::model::Invitation;
 use crate::theme::{HEADER_HEIGHT, Palette};
@@ -127,8 +127,7 @@ impl AppShell {
         element.context_menu(move |menu, _, _| {
             let item = |label: &'static str, icon: IconName, accept: bool| {
                 let (shell, room_id) = (shell.clone(), room_id.clone());
-                PopupMenuItem::new(label)
-                    .icon(icon)
+                menu_item(label, icon)
                     .disabled(answering)
                     .on_click(move |_, _, cx| {
                         let _ = shell.update(cx, |this, cx| {

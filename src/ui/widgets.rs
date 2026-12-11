@@ -1,5 +1,6 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
     Action, AnyView, App, BoxShadow, Div, ElementId, FontWeight, Hsla, MouseButton, Pixels,
@@ -254,4 +255,61 @@ mod tests {
         assert_eq!(name_list(names[..2].iter()), "P1, P2");
         assert!(name_list(names.iter()).ends_with("P12 and 2 more"));
     }
+}
+
+pub const MENU_ROW: Pixels = px(32.);
+
+pub fn menu_item(label: impl Into<SharedString>, icon: IconName) -> PopupMenuItem {
+    menu_row(label.into(), icon, false)
+}
+
+pub fn menu_danger(label: impl Into<SharedString>, icon: IconName) -> PopupMenuItem {
+    menu_row(label.into(), icon, true)
+}
+
+fn menu_row(label: SharedString, icon: IconName, danger: bool) -> PopupMenuItem {
+    let name = label.clone();
+    PopupMenuItem::element(move |_, cx| {
+        let danger = danger.then(|| Palette::of(cx).danger);
+        div()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .h(MENU_ROW)
+            .pr_2()
+            .text_size(px(14.))
+            .font_weight(FontWeight::MEDIUM)
+            .when_some(danger, |this, danger| this.text_color(danger))
+            .child(Icon::new(icon).size(px(16.)))
+            .child(label.clone())
+    })
+    .accessibility_label(name)
+}
+
+pub fn menu_heading(title: SharedString, detail: SharedString) -> PopupMenuItem {
+    let name = title.clone();
+    PopupMenuItem::element(move |_, cx| {
+        let palette = Palette::of(cx);
+        div()
+            .flex()
+            .flex_col()
+            .justify_center()
+            .h(px(44.))
+            .pr_2()
+            .child(
+                div()
+                    .text_size(px(14.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(palette.text)
+                    .child(title.clone()),
+            )
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(palette.text_muted)
+                    .child(detail.clone()),
+            )
+    })
+    .accessibility_label(name)
+    .disabled(true)
 }
